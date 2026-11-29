@@ -10,7 +10,7 @@ For a release tag such as v1.4.1, the release workflow generates 1.4.1 into vers
 
 1. Merge and push all intended source changes to main.
 2. Create and push a new tag in the format vMAJOR.MINOR.PATCH pointing to the exact commit intended for release. Never reuse an existing tag.
-3. The tag-triggered workflow generates version metadata, runs mandatory tests, builds the complete Windows package, and validates that the ZIP version matches the tag.
+3. The tag-triggered workflow generates version metadata, runs mandatory tests, builds the complete Windows package, and validates the complete ZIP structure. The ZIP's embedded version.txt is not used as the update version.
 4. GitHub publishes the release and planning.zip only after both tests and package validation succeed.
 
 ## Test without publishing
