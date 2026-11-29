@@ -22,7 +22,7 @@ def make(tmp_path, entries, name="release.zip"):
     return path
 
 
-GOOD = {"Planning.exe": b"exe", "version.txt": b"1.3.6\\n", "_internal/python314.dll": b"dll", "_internal/base_library.zip": b"x"}
+GOOD = {"Planning.exe": b"exe", "version.txt": b"1.3.6\n", "_internal/python314.dll": b"dll", "_internal/base_library.zip": b"x"}
 
 
 def test_a_complete_package_is_accepted(tmp_path):

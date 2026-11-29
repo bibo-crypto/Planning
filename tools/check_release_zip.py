@@ -6,8 +6,7 @@
 Exit code 0 = the updater will accept it, 1 = it will refuse it (the reasons are printed).  Standard library only.
 
 The updater refuses, and this tool reports: no Planning.exe; no ``_internal\\python3*.dll`` (an update made of Planning.exe
-alone would leave the program unable to start). The installed version comes from the GitHub release tag, so the ZIP itself
-is independent of the number in its name. ``build.bat zip`` creates the accepted ``dist\\Planning_v<version>.zip``.
+alone would leave the program unable to start). The packaged version.txt must match the GitHub release tag when --tag is supplied. ``build.bat zip`` creates the accepted ``dist\\Planning_v<version>.zip``.
 """
 from __future__ import annotations
 
