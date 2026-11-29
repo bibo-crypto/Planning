@@ -1,7 +1,7 @@
 # tests — FAILURE
 
-- commit: `e6c352d` on `main` — fix(updater): finalize tag-only version validation
-- run: https://github.com/bibo-crypto/Planning/actions/runs/46304105215
+- commit: `07468a8` on `main` — fix(updater): finalize tag-only version validation
+- run: https://github.com/bibo-crypto/Planning/actions/runs/46304109291
 - event: push   |   report written: 2026-11-29 20:10 UTC
 
 ## Jobs

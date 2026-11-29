@@ -1,9 +1,9 @@
 {
   "workflow": "tests",
   "conclusion": "failure",
-  "sha": "e6c352d",
+  "sha": "07468a8",
   "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46304105215",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46304109291",
   "written": "2026-11-29 20:10 UTC",
   "jobs": [
     {
