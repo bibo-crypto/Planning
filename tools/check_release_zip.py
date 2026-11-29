@@ -24,7 +24,7 @@ def check_zip(path: Path) -> list[str]:
         return [f"not a readable ZIP file: {exc}"]
     with archive:
         names = [n for n in archive.namelist() if not n.endswith("/")]
-        lowered = {PurePosixPath(n.replace("\\\\", "/")).as_posix().lower(): n for n in names}
+        lowered = {PurePosixPath(n.replace("\\", "/")).as_posix().lower(): n for n in names}
         exe_entries = [
             low for low in lowered
             if low == "planning.exe" or (low.count("/") == 1 and low.endswith("/planning.exe"))
