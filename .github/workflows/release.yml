@@ -60,7 +60,7 @@ jobs:
       - name: Validate complete release ZIP
         shell: pwsh
         run: |
-          python tools/check_release_zip.py "dist\\planning.zip"
+          python tools/check_release_zip.py "dist/planning.zip"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
