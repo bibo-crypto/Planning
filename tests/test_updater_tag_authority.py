@@ -12,7 +12,7 @@ def test_successful_update_overwrites_any_packaged_version_with_release_tag(tmp_
     install = tmp_path / "installed"
     install.mkdir()
     (install / "Planning.exe").write_bytes(b"old executable")
-    (install / "version.txt").write_text("1.3.11\\n", encoding="ascii")
+    (install / "version.txt").write_text("1.3.11\n", encoding="ascii")
 
     package = tmp_path / "package"
     (package / "_internal").mkdir(parents=True)
@@ -20,7 +20,7 @@ def test_successful_update_overwrites_any_packaged_version_with_release_tag(tmp_
     (package / "_internal" / "python312.dll").write_bytes(b"python dll")
     (package / "_internal" / "base_library.zip").write_bytes(b"stdlib")
     # Deliberately stale: the updater must not trust this value.
-    (package / "version.txt").write_text("0.0.1\\n", encoding="ascii")
+    (package / "version.txt").write_text("0.0.1\n", encoding="ascii")
 
     archive = tmp_path / "planning.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
