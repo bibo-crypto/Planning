@@ -57,7 +57,7 @@ def check_zip(path: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source", help="a ZIP file, or the https URL of the release asset")
     args = parser.parse_args(argv)
     path = Path(args.source)
