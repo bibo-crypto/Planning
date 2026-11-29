@@ -1,20 +1,24 @@
 {
   "workflow": "tests",
-  "conclusion": "success",
-  "sha": "d8f9c6d",
+  "conclusion": "failure",
+  "sha": "c7fd47c",
   "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46294728980",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46294726156",
   "written": "2026-11-29 18:26 UTC",
   "jobs": [
     {
       "name": "pytest (3.12)",
-      "conclusion": "success",
-      "failed_steps": []
+      "conclusion": "failure",
+      "failed_steps": [
+        "Run pytest and write JUnit XML"
+      ]
     },
     {
       "name": "pytest (3.14)",
-      "conclusion": "success",
-      "failed_steps": []
+      "conclusion": "failure",
+      "failed_steps": [
+        "Run pytest and write JUnit XML"
+      ]
     }
   ],
   "pytest": {},
