@@ -34,10 +34,12 @@ def test_a_complete_package_is_accepted(tmp_path):
     assert tool.check_zip(make(tmp_path, GOOD)) == []
 
 
-def test_embedded_version_is_ignored_even_when_it_differs_from_release_tag(tmp_path):
-    # Keep the old optional-looking version marker in the ZIP: it must not
-    # influence acceptance because the updater overwrites it with the tag.
-    assert tool.check_zip(make(tmp_path, GOOD)) == []
+def test_embedded_version_is_ignored(tmp_path):
+    # A stale embedded marker must not influence acceptance; the updater
+    # overwrites it with the GitHub release tag after copying the package.
+    stale = dict(GOOD)
+    stale["version.txt"] = b"0.0.1\\n"
+    assert tool.check_zip(make(tmp_path, stale)) == []
 
 
 def test_package_without_version_txt_is_accepted(tmp_path):
