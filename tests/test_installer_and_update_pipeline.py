@@ -57,9 +57,11 @@ def test_build_bat_builds_and_validates_planning_zip():
 
 def test_release_workflow_publishes_planning_zip():
     content = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert 'check_release_zip.py "dist\\planning.zip"' in content
+    assert "check_release_zip.py" in content
     assert "dist/planning.zip" in content
     assert "find release -name 'planning.zip'" in content
+    assert "gh release upload" in content
+    assert "--clobber" in content
 
 
 def test_specs_and_version_info_embed_publisher_metadata():
