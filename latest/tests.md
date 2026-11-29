@@ -1,7 +1,7 @@
 # tests — SUCCESS
 
-- commit: `4e620fe` on `main` — test(release): cover idempotent existing-release asset upload
-- run: https://github.com/bibo-crypto/Planning/actions/runs/46304130639
+- commit: `404e75a` on `main` — test(validation): prove stale ZIP version is ignored
+- run: https://github.com/bibo-crypto/Planning/actions/runs/46304197599
 - event: push   |   report written: 2026-11-29 20:11 UTC
 
 ## Jobs
