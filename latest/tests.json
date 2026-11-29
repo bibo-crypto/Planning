@@ -2,17 +2,17 @@
   "workflow": "tests",
   "conclusion": "success",
   "sha": "5bfb74e",
-  "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46304200578",
-  "written": "2026-11-29 20:13 UTC",
+  "branch": "v1.4.2",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46306362970",
+  "written": "2026-11-29 20:29 UTC",
   "jobs": [
     {
-      "name": "pytest (3.12)",
+      "name": "pytest (3.14)",
       "conclusion": "success",
       "failed_steps": []
     },
     {
-      "name": "pytest (3.14)",
+      "name": "pytest (3.12)",
       "conclusion": "success",
       "failed_steps": []
     }
