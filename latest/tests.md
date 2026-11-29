@@ -1,15 +1,15 @@
-# tests — FAILURE
+# tests — SUCCESS
 
-- commit: `07468a8` on `main` — fix(updater): finalize tag-only version validation
-- run: https://github.com/bibo-crypto/Planning/actions/runs/46304109291
-- event: push   |   report written: 2026-11-29 20:10 UTC
+- commit: `4e620fe` on `main` — test(release): cover idempotent existing-release asset upload
+- run: https://github.com/bibo-crypto/Planning/actions/runs/46304130639
+- event: push   |   report written: 2026-11-29 20:11 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | failure | Run pytest and write JUnit XML |
-| pytest (3.14) | failure | Run pytest and write JUnit XML |
+| pytest (3.12) | success | - |
+| pytest (3.14) | success | - |
 
 ## pytest
 
