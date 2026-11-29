@@ -1,7 +1,7 @@
 # tests — FAILURE
 
-- commit: `f79464e` on `main` — docs(updater): document tag-only version authority
-- run: https://github.com/bibo-crypto/Planning/actions/runs/46304073542
+- commit: `0e27b51` on `main` — fix(updater): finalize tag-only version validation
+- run: https://github.com/bibo-crypto/Planning/actions/runs/46304101809
 - event: push   |   report written: 2026-11-29 20:08 UTC
 
 ## Jobs
