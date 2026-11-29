@@ -22,7 +22,7 @@ def make(tmp_path, entries, name="release.zip"):
     return path
 
 
-GOOD = {"Planning.exe": b"exe", "_internal/python314.dll": b"dll", "_internal/base_library.zip": b"x"}
+GOOD = {"Planning.exe": b"exe", "version.txt": b"1.3.6\\n", "_internal/python314.dll": b"dll", "_internal/base_library.zip": b"x"}
 
 
 def test_a_complete_package_is_accepted(tmp_path):
@@ -35,8 +35,9 @@ def test_the_exe_only_release_zip_of_the_incident_is_refused(tmp_path):
     assert len(problems) >= 1
 
 
-def test_the_archive_is_independent_of_the_release_tag(tmp_path):
-    assert tool.check_zip(make(tmp_path, GOOD), "v9.9.9") == []
+def test_the_package_version_must_match_the_release_tag(tmp_path):
+    problems = tool.check_zip(make(tmp_path, GOOD), "v9.9.9")
+    assert any("does not match release tag" in problem for problem in problems)
 
 
 def test_a_package_without_base_library_is_refused(tmp_path):
@@ -45,8 +46,9 @@ def test_a_package_without_base_library_is_refused(tmp_path):
     assert any("base_library.zip" in problem for problem in problems)
 
 
-def test_an_archive_without_a_version_marker_is_accepted(tmp_path):
-    assert tool.check_zip(make(tmp_path, GOOD), "1.3.6") == []
+def test_an_archive_without_a_version_marker_is_refused_when_tag_is_supplied(tmp_path):
+    incomplete = {k: v for k, v in GOOD.items() if k != "version.txt"}
+    assert any("version.txt is missing" in p for p in tool.check_zip(make(tmp_path, incomplete), "v1.3.6"))
 
 
 def test_a_package_inside_one_top_folder_is_accepted(tmp_path):

@@ -44,6 +44,20 @@ def check_zip(path: Path, tag: str | None = None) -> list[str]:
                             "- create it with \"build.bat\"" % (len(names), ", ".join(PurePosixPath(n).name for n in names[:3])))
         if prefix + "_internal/base_library.zip" not in lowered:
             problems.append("_internal\\base_library.zip is missing: the embedded Python standard library is incomplete")
+        if tag:
+            expected_version = tag.strip().lstrip("vV")
+            version_entry = lowered.get(prefix + "version.txt")
+            if not version_entry:
+                problems.append("version.txt is missing from the package")
+            else:
+                try:
+                    packaged_version = archive.read(version_entry).decode("ascii").strip().lstrip("vV")
+                    if packaged_version != expected_version:
+                        problems.append(
+                            f"package version {packaged_version!r} does not match release tag {tag!r}"
+                        )
+                except (UnicodeDecodeError, OSError, KeyError) as exc:
+                    problems.append(f"could not read package version.txt: {exc}")
         total = sum(i.file_size for i in archive.infolist())
         if total < MIN_PLAUSIBLE_BYTES:
             problems.append(f"the ZIP unpacks to only {total / 1024 / 1024:.1f} MB; a complete program folder is much bigger")

@@ -1,23 +1,20 @@
-"""The application version lives in version.txt; everything else must agree with it."""
+"""The Git release tag generates all build-time version metadata."""
 import re
 from pathlib import Path
-
 from utility import updater
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPECTED = "1.3.11"
 
-
-def test_version_txt_is_the_fixed_release_version():
-    assert (ROOT / "version.txt").read_text(encoding="utf-8").strip() == EXPECTED
-
+def _version():
+    return (ROOT / "version.txt").read_text(encoding="utf-8").strip().lstrip("vV")
 
 def test_the_fallback_version_and_the_installer_agree_with_version_txt():
-    assert updater.DEFAULT_APP_VERSION == EXPECTED
-    iss = (ROOT / "installer.iss").read_text(encoding="utf-8")
-    assert re.search(r'#define\s+AppVersion\s+"%s"' % re.escape(EXPECTED), iss)
-
+    expected = _version()
+    assert updater.DEFAULT_APP_VERSION == expected
+    installer = (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert re.search(r'#define\s+AppVersion\s+"%s"' % re.escape(expected), installer)
 
 def test_the_running_version_is_the_one_in_version_txt():
-    assert updater.get_installed_version() == EXPECTED
-    assert updater.APP_VERSION == EXPECTED
+    expected = _version()
+    assert updater.get_installed_version() == expected
+    assert updater.APP_VERSION == expected

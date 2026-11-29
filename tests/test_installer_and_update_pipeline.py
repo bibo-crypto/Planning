@@ -85,7 +85,8 @@ def test_installer_iss_preserves_per_user_install_metadata_and_never_changes_ant
     assert "Add-MpPreference" not in content
     assert "powershell.exe" not in content
     assert "VersionInfoDescription=Planning application" in content
-    assert '#define AppVersion   "1.3.11"' in content
+    expected_version = (ROOT / "version.txt").read_text(encoding="utf-8").strip().lstrip("vV")
+    assert f'#define AppVersion   "{expected_version}"' in content
 
 
 # ── Updater handoff (utility/updater.py) ─────────────────────────────────────
