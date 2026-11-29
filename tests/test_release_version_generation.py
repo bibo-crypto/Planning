@@ -1,6 +1,10 @@
 from pathlib import Path
+import sys
 import pytest
-from tools.set_release_version import apply_release_version
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+from set_release_version import apply_release_version
 
 def _make_root(path: Path) -> Path:
     (path / "utility").mkdir()
