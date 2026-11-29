@@ -1,6 +1,8 @@
 pdfplumber==0.11.4
 openpyxl==3.1.5
 python-docx>=1.1,<2
+# Pin lxml to a release with a CPython 3.14 Windows wheel; newer releases may fall back to source builds.
+lxml==6.2.0
 pypdfium2>=4.30,<5
 # numpy 2.5+ makes pandas 2.3 emit a DeprecationWarning for every pd.Timedelta(...) call (numpy plans to
 # turn it into an error); 2.3.x/2.4.x are clean and are what the test-suite was verified on.
