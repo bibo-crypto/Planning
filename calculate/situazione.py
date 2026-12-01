@@ -793,7 +793,9 @@ def build_active_machine_schedule(situation_df, copertura_df, today=None, now=No
         return schedule
     if "batch_end" not in copertura_df.columns:
         return schedule
-    current = pd.Timestamp.now() if now is None else pd.Timestamp(now)
+    # Always compare against UTC. A naive injected timestamp is treated as UTC
+    # for deterministic tests; the real clock must be requested as UTC directly.
+    current = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     current = current.tz_localize("UTC") if current.tzinfo is None else current.tz_convert("UTC")
     ends = copertura_df[["bagno", "batch_end"]].copy()
     ends["_bagno_key"] = ends["bagno"].map(bagno_key)
@@ -810,8 +812,19 @@ def build_active_machine_schedule(situation_df, copertura_df, today=None, now=No
     # turn valid rows into NaT when Excel-derived values mix ISO formats and
     # timezone-aware strings.
     ends["_batch_end"] = ends["batch_end"].map(_as_utc)
-    latest_end = ends.dropna(subset=["_batch_end"]).groupby("_bagno_key")["_batch_end"].max()
-    completed = set(latest_end[latest_end.le(current)].index)
+    grouped = ends.groupby("_bagno_key")["_batch_end"].agg(
+        total="size",
+        valid="count",
+        latest="max",
+    )
+    # Missing/invalid end times mean completion is unknown. Keep that Bagno
+    # visible rather than hiding it based only on its other valid records.
+    completed = set(
+        grouped.index[
+            grouped["valid"].eq(grouped["total"])
+            & grouped["latest"].le(current)
+        ]
+    )
     if not completed:
         return schedule
     return schedule.loc[~schedule["bagno"].map(bagno_key).isin(completed)].reset_index(drop=True)
