@@ -777,6 +777,29 @@ def build_machine_schedule(situation_df, copertura_df, today=None) -> pd.DataFra
     return merged[columns].reset_index(drop=True)
 
 
+def build_active_machine_schedule(situation_df, copertura_df, today=None, now=None) -> pd.DataFrame:
+    """Build the machine queue without batches whose dyeing has finished.
+
+    ``build_machine_schedule`` is also used for planning future orders and is
+    intentionally date-based. The per-machine Treeviews, however, represent
+    the current queue: a Copertura batch with a real ``batch_end`` at or before
+    *now* must no longer be shown there.
+    """
+    schedule = build_machine_schedule(situation_df, copertura_df, today=today)
+    if schedule.empty or copertura_df is None or getattr(copertura_df, "empty", True):
+        return schedule
+    if "batch_end" not in copertura_df.columns:
+        return schedule
+    current = pd.Timestamp.now() if now is None else pd.Timestamp(now)
+    ends = copertura_df[["bagno", "batch_end"]].copy()
+    ends["_bagno_key"] = ends["bagno"].map(bagno_key)
+    ends["_batch_end"] = pd.to_datetime(ends["batch_end"], errors="coerce")
+    completed = set(ends.loc[ends["_batch_end"].notna() & ends["_batch_end"].le(current), "_bagno_key"])
+    if not completed:
+        return schedule
+    return schedule.loc[~schedule["bagno"].map(bagno_key).isin(completed)].reset_index(drop=True)
+
+
 # ---------------------------------------------------------------------------
 # Price validation -- flags Situazione rows whose Prezzo looks wrong.
 # Checked: an exact 0.01 value (a known placeholder/data-entry mistake in

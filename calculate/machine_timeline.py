@@ -32,6 +32,7 @@ from calculate.situazione import (
 
 DEFAULT_BATCH_HOURS = 12.0        # "2 colours per day per machine"
 MAX_ESTIMATED_HOURS = 36.0        # an estimated end never runs past the next batch or this
+TIMELINE_RETENTION_DAYS = 7       # keep finished batches visible for one week
 NO_COLOR = "#cbd5e1"              # batch whose colour is not in the Produzione file
 
 _RGB_RE = re.compile(r"(\d{1,3})\D+(\d{1,3})\D+(\d{1,3})")
@@ -230,6 +231,11 @@ def block_status(start: datetime, end: datetime, now: datetime) -> str:
     return "queued"
 
 
+def block_expired(end: datetime, now: datetime, retention_days: int = TIMELINE_RETENTION_DAYS) -> bool:
+    """Whether a finished block is old enough to leave the timeline."""
+    return now >= end + timedelta(days=retention_days)
+
+
 def _parse_planedate(value):
     text = clean_text(value)
     if text.upper().startswith("PROD."):
@@ -331,6 +337,8 @@ def build_blocks(situation_df, copertura_df, colors_df=None, now: datetime | Non
             if not (codice and colore):                      # Bagno not in Situazione: use Produzione's own names
                 known = palette.names_by_bagno.get(_norm(bagno), ("", ""))
                 codice, colore = codice or known[0], colore or known[1]
+            if block_expired(end, now):
+                continue
             blocks.append({
                 "machine": int(machine),
                 "start": start,

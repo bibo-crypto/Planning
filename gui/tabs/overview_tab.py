@@ -913,7 +913,7 @@ class OverviewTab(ttk.Frame):
     def _add_machine_summary(self, situation_df: pd.DataFrame) -> None:
         """Render clickable Copertura machine totals as schedule cards."""
         copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
-        schedule = business_logic.build_machine_schedule(situation_df, copertura)
+        schedule = business_logic.build_active_machine_schedule(situation_df, copertura)
         self._machine_schedule = schedule
         self._machine_schedule_signature = (
             getattr(self.situazione_tab, "_data_revision", 0),
@@ -973,7 +973,7 @@ class OverviewTab(ttk.Frame):
         if signature != self._machine_schedule_signature or self._machine_schedule is None:
             situation = getattr(self.situazione_tab, "current_df", None)
             copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
-            self._machine_schedule = business_logic.build_machine_schedule(situation, copertura)
+            self._machine_schedule = business_logic.build_active_machine_schedule(situation, copertura)
             self._machine_schedule_signature = signature
         schedule = self._machine_schedule
         if schedule.empty:

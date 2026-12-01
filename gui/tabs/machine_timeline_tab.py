@@ -871,7 +871,7 @@ class MachineTimelineTab(ttk.Frame):
             return
         situation = getattr(self.situazione_tab, "current_df", None)
         copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
-        schedule = business_logic.build_machine_schedule(situation, copertura)
+        schedule = business_logic.build_active_machine_schedule(situation, copertura)
         self._open_machine_schedule(machine, schedule)
 
     # ---------------------------------------------------------------- timer
