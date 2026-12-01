@@ -93,6 +93,38 @@ def test_active_machine_schedule_normalizes_mixed_timezones_and_uses_latest_dupl
     assert list(active["bagno"]) == ["940"]
 
 
+def test_active_machine_schedule_uses_utc_for_default_current_time():
+    from calculate.situazione import build_active_machine_schedule
+
+    current_utc = pd.Timestamp.now(tz="UTC")
+    situation = pd.DataFrame({"bagno": ["940"], "cliente": ["A"]})
+    copertura = pd.DataFrame({
+        "bagno": ["S940"], "machine": ["3304"],
+        "batch_start": [current_utc - pd.Timedelta(hours=1)],
+        "batch_end": [current_utc + pd.Timedelta(hours=1)],
+    })
+
+    active = build_active_machine_schedule(
+        situation, copertura, today=current_utc.date()
+    )
+    assert list(active["bagno"]) == ["940"]
+
+
+def test_active_machine_schedule_keeps_bagno_when_any_duplicate_end_is_missing():
+    from calculate.situazione import build_active_machine_schedule
+
+    situation = pd.DataFrame({"bagno": ["940"], "cliente": ["A"]})
+    copertura = pd.DataFrame({
+        "bagno": ["S940", "0940"], "machine": ["3304", "3304"],
+        "batch_end": [NOW - mt.timedelta(minutes=1), pd.NaT],
+    })
+
+    active = build_active_machine_schedule(
+        situation, copertura, today=NOW.date(), now=NOW
+    )
+    assert list(active["bagno"]) == ["940"]
+
+
 def test_machine_rows_fit_in_available_chart_height():
     row_height = MachineTimelineTab._fit_row_height(420, 10)
     assert row_height == 42
