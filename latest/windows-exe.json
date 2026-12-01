@@ -1,10 +1,10 @@
 {
   "workflow": "windows-exe",
   "conclusion": "success",
-  "sha": "7e92c0d",
+  "sha": "e7abcaa",
   "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46582522987",
-  "written": "2026-12-01 05:25 UTC",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46583730909",
+  "written": "2026-12-01 05:34 UTC",
   "jobs": [
     {
       "name": "build-and-smoke-test",
