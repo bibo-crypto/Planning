@@ -1,8 +1,8 @@
 # tests — SUCCESS
 
-- commit: `e7abcaa` on `main` — fix(schedule): normalize batch end timestamps
-- run: https://github.com/bibo-crypto/Planning/actions/runs/46583730919
-- event: push   |   report written: 2026-12-01 05:39 UTC
+- commit: `e615de2` on `main` — fix(schedule): compare current time in UTC
+- run: https://github.com/bibo-crypto/Planning/actions/runs/46588221161
+- event: push   |   report written: 2026-12-01 06:15 UTC
 
 ## Jobs
 
