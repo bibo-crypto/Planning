@@ -783,7 +783,10 @@ def build_active_machine_schedule(situation_df, copertura_df, today=None, now=No
     ``build_machine_schedule`` is also used for planning future orders and is
     intentionally date-based. The per-machine Treeviews, however, represent
     the current queue: a Copertura batch with a real ``batch_end`` at or before
-    *now* must no longer be shown there.
+    *now* must no longer be shown there. Timestamps are normalized to UTC;
+    timezone-naive source values are explicitly interpreted as UTC. If a Bagno
+    occurs more than once, its latest valid end controls visibility, so it is
+    removed only after all of its recorded batches have finished.
     """
     schedule = build_machine_schedule(situation_df, copertura_df, today=today)
     if schedule.empty or copertura_df is None or getattr(copertura_df, "empty", True):
@@ -791,10 +794,24 @@ def build_active_machine_schedule(situation_df, copertura_df, today=None, now=No
     if "batch_end" not in copertura_df.columns:
         return schedule
     current = pd.Timestamp.now() if now is None else pd.Timestamp(now)
+    current = current.tz_localize("UTC") if current.tzinfo is None else current.tz_convert("UTC")
     ends = copertura_df[["bagno", "batch_end"]].copy()
     ends["_bagno_key"] = ends["bagno"].map(bagno_key)
-    ends["_batch_end"] = pd.to_datetime(ends["batch_end"], errors="coerce")
-    completed = set(ends.loc[ends["_batch_end"].notna() & ends["_batch_end"].le(current), "_bagno_key"])
+    def _as_utc(value):
+        try:
+            parsed = pd.Timestamp(value)
+        except (TypeError, ValueError):
+            return pd.NaT
+        if pd.isna(parsed):
+            return pd.NaT
+        return parsed.tz_localize("UTC") if parsed.tzinfo is None else parsed.tz_convert("UTC")
+
+    # Parse one value at a time: a single Series-wide ``to_datetime`` call can
+    # turn valid rows into NaT when Excel-derived values mix ISO formats and
+    # timezone-aware strings.
+    ends["_batch_end"] = ends["batch_end"].map(_as_utc)
+    latest_end = ends.dropna(subset=["_batch_end"]).groupby("_bagno_key")["_batch_end"].max()
+    completed = set(latest_end[latest_end.le(current)].index)
     if not completed:
         return schedule
     return schedule.loc[~schedule["bagno"].map(bagno_key).isin(completed)].reset_index(drop=True)
