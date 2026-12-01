@@ -1,7 +1,7 @@
 # tests — SUCCESS
 
-- commit: `e615de2` on `main` — fix(schedule): compare current time in UTC
-- run: https://github.com/bibo-crypto/Planning/actions/runs/46588221161
+- commit: `cd84676` on `main` — test(schedule): cover UTC clock and incomplete duplicate ends
+- run: https://github.com/bibo-crypto/Planning/actions/runs/46588253460
 - event: push   |   report written: 2026-12-01 06:15 UTC
 
 ## Jobs
