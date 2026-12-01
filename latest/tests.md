@@ -1,14 +1,14 @@
-# tests — SUCCESS
+# tests — FAILURE
 
-- commit: `7e92c0d` on `fix/timeline-remove-completed` — fix(timeline): remove completed machine colours
-- run: https://github.com/bibo-crypto/Planning/actions/runs/46580674904
-- event: push   |   report written: 2026-12-01 05:13 UTC
+- commit: `7e92c0d` on `main` — fix(timeline): remove completed machine colours
+- run: https://github.com/bibo-crypto/Planning/actions/runs/46582522937
+- event: push   |   report written: 2026-12-01 05:28 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | success | - |
+| pytest (3.12) | failure | Run pytest and write JUnit XML, Build Markdown report and job summary |
 | pytest (3.14) | success | - |
 
 ## pytest
