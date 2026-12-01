@@ -1,7 +1,7 @@
 # windows-exe — SUCCESS
 
-- commit: `cd84676` on `main` — test(schedule): cover UTC clock and incomplete duplicate ends
-- run: https://github.com/bibo-crypto/Planning/actions/runs/46588253471
+- commit: `e615de2` on `main` — fix(schedule): compare current time in UTC
+- run: https://github.com/bibo-crypto/Planning/actions/runs/46588220985
 - event: push   |   report written: 2026-12-01 06:11 UTC
 
 ## Jobs
@@ -19,10 +19,10 @@ No pytest.log artifact for this run.
 - result: **OK** — `Planning started` logged 2× (expected 2: empty profile, then restart)
 
 ```
-2026-12-01 06:11:16  INFO      Planning v1.3.11 starting (data folder: D:\a\_temp\planning-smoke\LocalAppData\Planning)
-2026-12-01 06:11:19  INFO      Startup timing: database 0.02 s | page imports 0.19 s | widgets 2.02 s | total 2.23 s
-2026-12-01 06:11:19  INFO      Planning started: all pages built (v1.3.11)
-2026-12-01 06:11:21  INFO      Planning v1.3.11 starting (data folder: D:\a\_temp\planning-smoke\LocalAppData\Planning)
-2026-12-01 06:11:21  INFO      Startup timing: database 0.01 s | page imports 0.24 s | widgets 0.53 s | total 0.78 s
-2026-12-01 06:11:21  INFO      Planning started: all pages built (v1.3.11)
+2026-12-01 06:11:28  INFO      Planning v1.3.11 starting (data folder: D:\a\_temp\planning-smoke\LocalAppData\Planning)
+2026-12-01 06:11:31  INFO      Startup timing: database 0.03 s | page imports 0.26 s | widgets 2.06 s | total 2.35 s
+2026-12-01 06:11:31  INFO      Planning started: all pages built (v1.3.11)
+2026-12-01 06:11:33  INFO      Planning v1.3.11 starting (data folder: D:\a\_temp\planning-smoke\LocalAppData\Planning)
+2026-12-01 06:11:34  INFO      Startup timing: database 0.03 s | page imports 0.31 s | widgets 0.67 s | total 1.01 s
+2026-12-01 06:11:34  INFO      Planning started: all pages built (v1.3.11)
 ```

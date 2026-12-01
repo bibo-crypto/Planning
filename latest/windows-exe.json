@@ -1,9 +1,9 @@
 {
   "workflow": "windows-exe",
   "conclusion": "success",
-  "sha": "cd84676",
+  "sha": "e615de2",
   "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46588253471",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46588220985",
   "written": "2026-12-01 06:11 UTC",
   "jobs": [
     {
