@@ -2,9 +2,9 @@
   "workflow": "windows-exe",
   "conclusion": "success",
   "sha": "7e92c0d",
-  "branch": "fix/timeline-remove-completed",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46580674908",
-  "written": "2026-12-01 05:10 UTC",
+  "branch": "main",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46582522987",
+  "written": "2026-12-01 05:25 UTC",
   "jobs": [
     {
       "name": "build-and-smoke-test",
