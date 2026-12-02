@@ -46,6 +46,85 @@ def test_status_boundaries():
     assert mt.block_status(s, e, datetime(2026, 10, 30)) == "queued"
 
 
+def test_timeline_keeps_finished_blocks_for_one_week_then_removes_them():
+    end = datetime(2026, 10, 24, 11, 25)
+    assert mt.block_expired(end, end + mt.timedelta(days=6, hours=23)) is False
+    assert mt.block_expired(end, end + mt.timedelta(days=7)) is True
+
+    situation = pd.DataFrame({"bagno": ["940", "941"], "partita": ["P1", "P2"],
+                              "codice": ["T1", "T2"], "colore": ["BLU", "ROSSO"]})
+    copertura = pd.DataFrame({
+        "bagno": ["S940", "0941"], "machine": ["3304", "3304"],
+        "batch_start": [end - mt.timedelta(hours=2), NOW - mt.timedelta(hours=1)],
+        "batch_end": [end, NOW + mt.timedelta(hours=2)],
+    })
+    blocks = mt.build_blocks(situation, copertura, now=end + mt.timedelta(days=7))
+    assert list(blocks["bagno"]) == ["0941"]
+
+
+def test_active_machine_schedule_removes_finished_batches_and_can_be_empty():
+    from calculate.situazione import build_active_machine_schedule
+
+    situation = pd.DataFrame({"bagno": ["940", "941"], "cliente": ["A", "B"]})
+    copertura = pd.DataFrame({
+        "bagno": ["S940", "0941"], "machine": ["3304", "3304"],
+        "batch_end": [NOW - mt.timedelta(minutes=1), NOW + mt.timedelta(hours=1)],
+    })
+    active = build_active_machine_schedule(situation, copertura, today=NOW.date(), now=NOW)
+    assert list(active["bagno"]) == ["941"]
+
+    copertura["batch_end"] = NOW - mt.timedelta(minutes=1)
+    assert build_active_machine_schedule(situation, copertura, today=NOW.date(), now=NOW).empty
+
+
+def test_active_machine_schedule_normalizes_mixed_timezones_and_uses_latest_duplicate_end():
+    from calculate.situazione import build_active_machine_schedule
+
+    situation = pd.DataFrame({"bagno": ["940", "941"], "cliente": ["A", "B"]})
+    copertura = pd.DataFrame({
+        "bagno": ["S940", "S940", "0941"], "machine": ["3304"] * 3,
+        "batch_end": [
+            "2026-10-31T08:00:00+00:00",
+            "2026-10-31 14:00:00+02:00",  # 12:00 UTC: latest duplicate is still active
+            "2026-10-31 10:00:00",         # naive values are explicitly treated as UTC
+        ],
+    })
+    active = build_active_machine_schedule(situation, copertura, today=NOW.date(), now=NOW)
+    assert list(active["bagno"]) == ["940"]
+
+
+def test_active_machine_schedule_uses_utc_for_default_current_time():
+    from calculate.situazione import build_active_machine_schedule
+
+    current_utc = pd.Timestamp.now(tz="UTC")
+    situation = pd.DataFrame({"bagno": ["940"], "cliente": ["A"]})
+    copertura = pd.DataFrame({
+        "bagno": ["S940"], "machine": ["3304"],
+        "batch_start": [current_utc - pd.Timedelta(hours=1)],
+        "batch_end": [current_utc + pd.Timedelta(hours=1)],
+    })
+
+    active = build_active_machine_schedule(
+        situation, copertura, today=current_utc.date()
+    )
+    assert list(active["bagno"]) == ["940"]
+
+
+def test_active_machine_schedule_keeps_bagno_when_any_duplicate_end_is_missing():
+    from calculate.situazione import build_active_machine_schedule
+
+    situation = pd.DataFrame({"bagno": ["940"], "cliente": ["A"]})
+    copertura = pd.DataFrame({
+        "bagno": ["S940", "0940"], "machine": ["3304", "3304"],
+        "batch_end": [NOW - mt.timedelta(minutes=1), pd.NaT],
+    })
+
+    active = build_active_machine_schedule(
+        situation, copertura, today=NOW.date(), now=NOW
+    )
+    assert list(active["bagno"]) == ["940"]
+
+
 def test_machine_rows_fit_in_available_chart_height():
     row_height = MachineTimelineTab._fit_row_height(420, 10)
     assert row_height == 42

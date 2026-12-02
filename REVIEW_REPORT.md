@@ -3,6 +3,34 @@
 Review date: 2026-11-16. Basis: the project as pushed in commit `8cb47a1` (main) plus the changes listed in section 3.
 Nothing in this review was pushed or merged: the result is a complete project folder for testing on a Windows machine first.
 
+## Merge of the finished-colours work, "In Q.C", Kamal split and hardened updater into the repo (2026-12-02)
+
+Base: GitHub `bibo-crypto/Planning` main (1.3.11).  Nothing was pushed.
+
+**Machine Timeline / Overview.** The repo's own rules were kept (`build_active_machine_schedule`, UTC comparison, latest duplicate end, unknown end = still visible,
+`block_expired`).  Added: no "finished" machine state (red = no colour left); legend/hover say "dyed"; the Timeline wipes expired colours on every tick; an open machine
+table drops a colour when its dyeing ends (every 20 s); `completed_bagno_keys` extracted from `build_active_machine_schedule` (same logic); `build_blocks` drops expired
+batches before the Situazione lookup (5000 old batches: 0.08 s instead of 2.5 s).
+
+**"In Q.C" card (was "Ritardo in Q.C").** Now every colour dyed and still waiting in quality (`C.Q = OO` and New Comment `C.Q`), not only those over 4 days, plus the colours that
+just finished on a machine (their Bagno is complete in Copertura) and are not yet shipped or invoiced - they leave the machine table and land here.  New Bagno column.
+The dashboard is redrawn when a colour finishes.  Pure rule: `situazione.build_qc_queue`.
+
+**Kamal.** `plan_machine_batches` + `SPLIT_OVER_FEWEST_MACHINES = True` (1056 -> 672 + 384; a line that straddles two machines is cut in two).  The repo's own rules stay: only
+CONSECUTIVE lines of a colour form a group, `source_row_index`, and the raw sheet shows the split lines.  ONE repo test pinned the earlier whole-line rule
+(`test_kamal_same_colour_over_largest_machine_is_split`, 400 + 300 + 30): it now runs with the flag set to False; the new rule is in `tests/test_kamal_machine_split.py`.
+
+**Updater (`updater_main.py`, `utility/updater.py`, `utility/health.py`).** Hardening on top of the repo's mirror logic (stale files removed, user data kept):
+the update stops if the old Planning is still running; the package must contain `PlanningUpdater.exe`; installed files are verified against the package (SHA-256); the rollback is
+verified against the backup (user data excluded); a failed update shows a Windows message box and writes `state=` / `restarted=` to the failure note; an elevated updater starts
+Planning through the shell (normal user rights) and the health marker is also read from `update_health_request.txt`; the marker is written by the window once every page is built;
+`--cancel-marker` is now passed to the updater (it was created but never handed over); start failures name the file and the Windows error.
+Repo tests adapted: `test_rollback_failure_is_reported_in_failure_notice` (rollback now retries 3 times, so the test makes every attempt fail), `test_parent_timeout...`,
+the UAC message, and the fake packages of `test_updater_tag_authority` (they need `PlanningUpdater.exe`).
+
+**Executed (Linux, Python 3.12.3, 1920 px virtual screen):** full suite in 7 chunks, 1176 passed, 4 skipped (superseded updater tests).
+**NOT executed - must be tried on Windows:** a real update (the elevated shell start, the message box, the rollback on a real install), the packaged EXE, an antivirus.
+
 ## Update system restored from the release in which it worked (2026-11-24)
 
 **Evidence from the owner's machine:** the hand-over message appeared, and the antivirus alert (RAV Endpoint Protection) names

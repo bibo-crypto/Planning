@@ -72,6 +72,25 @@ def _smallest_fitting_machine(total_cones: float) -> int:
     return MACHINE_CAPACITIES[-1]
 
 
+def plan_machine_batches(total: float) -> list[int]:
+    """Machine capacities for ONE quantity (a colour's total), using the fewest machines.
+
+    Up to the largest machine it is the smallest machine that holds it (the usual rule).  Above it the largest machine is
+    taken off (1056 - 672 = 384) as often as the rest does not fit one machine, and the remainder goes to the smallest
+    machine that holds it: 1056 -> [672, 384];  730 -> [672, 72];  1400 -> [672, 672, 56].  The largest comes first.
+    """
+    largest = MACHINE_CAPACITIES[-1]
+    plan: list[int] = []
+    remaining = round(float(total or 0.0), 6)
+    while remaining > largest + 1e-9:
+        plan.append(largest)
+        remaining = round(remaining - largest, 6)
+    capacity = _smallest_fitting_machine(remaining)
+    if capacity:
+        plan.append(capacity)
+    return plan
+
+
 def split_into_batches(quantities) -> list[int]:
     """Batch number (0, 1, ...) for every quantity, in order.
 

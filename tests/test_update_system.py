@@ -113,15 +113,11 @@ def test_uac_rejection_is_reported_without_running_update(monkeypatch, tmp_path)
         updater._start_updater(tmp_path / "PlanningUpdater.exe", ["--zip", "x"], True)
 
 
-def test_parent_timeout_logs_warning(monkeypatch, tmp_path):
+def test_parent_timeout_is_logged_and_nothing_may_be_replaced(monkeypatch, tmp_path):
     events = []
     logger = __import__("logging").getLogger("parent-timeout")
-    logger.warning = lambda *args, **kwargs: events.append(args)
-    class Kernel:
-        def OpenProcess(self, *args): return 1
-        def CloseHandle(self, *args): pass
-    class Windll: kernel32 = Kernel()
-    monkeypatch.setattr(updater_main.ctypes, "windll", Windll(), raising=False)
+    logger.error = lambda *args, **kwargs: events.append(args)
     monkeypatch.setattr(updater_main.time, "sleep", lambda _: None)
-    updater_main.wait_for_parent(123, logger)
+    # the old Planning never exits: the wait ends with False, so the updater stops before it touches any file
+    assert updater_main.wait_for_parent(123, logger, is_running=lambda _pid: True, sleep=lambda _s: None, attempts=3) is False
     assert any("did not exit" in str(args[0]) for args in events)

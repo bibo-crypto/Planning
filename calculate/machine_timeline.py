@@ -32,6 +32,7 @@ from calculate.situazione import (
 
 DEFAULT_BATCH_HOURS = 12.0        # "2 colours per day per machine"
 MAX_ESTIMATED_HOURS = 36.0        # an estimated end never runs past the next batch or this
+TIMELINE_RETENTION_DAYS = 7       # keep finished batches visible for one week
 NO_COLOR = "#cbd5e1"              # batch whose colour is not in the Produzione file
 
 _RGB_RE = re.compile(r"(\d{1,3})\D+(\d{1,3})\D+(\d{1,3})")
@@ -230,6 +231,27 @@ def block_status(start: datetime, end: datetime, now: datetime) -> str:
     return "queued"
 
 
+def block_expired(end: datetime, now: datetime, retention_days: int = TIMELINE_RETENTION_DAYS) -> bool:
+    """Whether a finished block is old enough to leave the timeline."""
+    return now >= end + timedelta(days=retention_days)
+
+
+def drop_expired(blocks: pd.DataFrame, now: datetime | None = None,
+                 retention_days: int = TIMELINE_RETENTION_DAYS) -> pd.DataFrame:
+    """*blocks* without the batches that already left the timeline (same rule as ``block_expired``).
+
+    Used by the page on every tick, because time keeps moving after the blocks were built.
+    Row positions are renumbered from 0 (the page addresses blocks by position).
+    """
+    if blocks is None or blocks.empty:
+        return blocks
+    now = now or datetime.now()
+    keep = [not block_expired(end, now, retention_days) for end in blocks["end"]]
+    if all(keep):
+        return blocks
+    return blocks[keep].reset_index(drop=True)
+
+
 def _parse_planedate(value):
     text = clean_text(value)
     if text.upper().startswith("PROD."):
@@ -298,19 +320,12 @@ def build_blocks(situation_df, copertura_df, colors_df=None, now: datetime | Non
     cop["_bagno_key"] = cop["bagno"].map(bagno_key)
     cop = cop.sort_values(["_machine", "_start"], kind="stable")
 
-    # Situazione rows grouped by Bagno (a Bagno can carry several order rows)
-    rows_by_bagno: dict[str, list[dict]] = {}
-    if situation_df is not None and not getattr(situation_df, "empty", True) and "bagno" in situation_df.columns:
-        keyed = situation_df.copy()
-        keyed["_bagno_key"] = keyed["bagno"].map(bagno_key)
-        for key, group in keyed.groupby("_bagno_key", sort=False):
-            rows_by_bagno[key] = group.drop(columns="_bagno_key").to_dict("records")
-
-    palette = color_lookup(colors_df)
     delta_default = timedelta(hours=default_hours)
     delta_cap = timedelta(hours=MAX_ESTIMATED_HOURS)
 
-    blocks: list[dict] = []
+    # Pass 1: start / end of every batch.  A batch that already left the timeline (block_expired) is dropped
+    # HERE, before any Situazione row is looked up, so thousands of old batches cost almost nothing.
+    staged: list[tuple[int, dict, datetime, datetime, bool]] = []
     for machine, group in cop.groupby("_machine", sort=True):
         records = group.to_dict("records")
         for index, record in enumerate(records):
@@ -323,35 +338,56 @@ def build_blocks(situation_df, copertura_df, colors_df=None, now: datetime | Non
                     end = min(following, start + delta_cap)
                 else:
                     end = start + delta_default
-            rows = rows_by_bagno.get(record["_bagno_key"], [])
-            first = rows[0] if rows else {}
-            bagno = clean_text(record["bagno"])
-            rgb = palette.resolve(bagno, rows)
-            codice, colore = clean_text(first.get("codice")), clean_text(first.get("colore"))
-            if not (codice and colore):                      # Bagno not in Situazione: use Produzione's own names
-                known = palette.names_by_bagno.get(_norm(bagno), ("", ""))
-                codice, colore = codice or known[0], colore or known[1]
-            blocks.append({
-                "machine": int(machine),
-                "start": start,
-                "end": end,
-                "end_known": end_known,
-                "status": block_status(start, end, now),
-                "bagno": bagno,
-                "codice": codice,
-                "colore": colore,
-                "partita": clean_text(first.get("partita")),
-                "rgb": rgb or NO_COLOR,
-                "has_color": bool(rgb),
-                "label": " - ".join(part for part in (codice, colore, bagno) if part),
-                "planedate": record.get("planedate"),
-                # Worked out once here (not on every redraw): some order row would arrive late.
-                "late": any(
-                    (delay := delivery_delay_days(record.get("planedate"), order_row)) is not None and delay > 0
-                    for order_row in rows
-                ),
-                "rows": rows,
-            })
+            if block_expired(end, now):
+                continue
+            staged.append((int(machine), record, start, end, end_known))
+    if not staged:
+        return empty
+
+    # Situazione rows (a Bagno can carry several order rows) of the kept batches only
+    wanted = {record["_bagno_key"] for _machine, record, *_rest in staged}
+    rows_by_bagno: dict[str, list[dict]] = {}
+    if situation_df is not None and not getattr(situation_df, "empty", True) and "bagno" in situation_df.columns:
+        keyed = situation_df.copy()
+        keyed["_bagno_key"] = keyed["bagno"].map(bagno_key)
+        keyed = keyed[keyed["_bagno_key"].isin(wanted)]
+        for key, row in zip(keyed["_bagno_key"].tolist(), keyed.drop(columns="_bagno_key").to_dict("records")):
+            rows_by_bagno.setdefault(key, []).append(row)
+
+    palette = color_lookup(colors_df)
+
+    # Pass 2: the blocks themselves
+    blocks: list[dict] = []
+    for machine, record, start, end, end_known in staged:
+        rows = rows_by_bagno.get(record["_bagno_key"], [])
+        first = rows[0] if rows else {}
+        bagno = clean_text(record["bagno"])
+        rgb = palette.resolve(bagno, rows)
+        codice, colore = clean_text(first.get("codice")), clean_text(first.get("colore"))
+        if not (codice and colore):                      # Bagno not in Situazione: use Produzione's own names
+            known = palette.names_by_bagno.get(_norm(bagno), ("", ""))
+            codice, colore = codice or known[0], colore or known[1]
+        blocks.append({
+            "machine": machine,
+            "start": start,
+            "end": end,
+            "end_known": end_known,
+            "status": block_status(start, end, now),
+            "bagno": bagno,
+            "codice": codice,
+            "colore": colore,
+            "partita": clean_text(first.get("partita")),
+            "rgb": rgb or NO_COLOR,
+            "has_color": bool(rgb),
+            "label": " - ".join(part for part in (codice, colore, bagno) if part),
+            "planedate": record.get("planedate"),
+            # Worked out once here (not on every redraw): some order row would arrive late.
+            "late": any(
+                (delay := delivery_delay_days(record.get("planedate"), order_row)) is not None and delay > 0
+                for order_row in rows
+            ),
+            "rows": rows,
+        })
     return pd.DataFrame(blocks, columns=BLOCK_COLUMNS)
 
 

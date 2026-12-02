@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-from utility.utils import APP_DATA_DIR
+from utility.utils import APP_DATA_DIR, logger as _app_logger
 
 DEFAULT_APP_VERSION = "1.3.11"
 GITHUB_REPOSITORY = "bibo-crypto/Planning"
@@ -141,13 +141,39 @@ class UpdateLaunch:
             self.cancel_marker.write_text("cancelled\n", encoding="utf-8")
 
 
+SECURITY_EVENT_HINT = (
+    "To see what stopped it, open Windows Security > Virus & threat protection > Protection history (or the protection history / "
+    "quarantine of your antivirus) and look at the events of the last minutes for the file named above. "
+    "Please do not turn the protection off."
+)
+
+
+def describe_start_failure(operation: str, path: Path, error: BaseException | str, code: int | None = None) -> str:
+    """One message that names the operation, the file and the Windows error, and says where the user can look."""
+    detail = str(error)
+    if isinstance(error, OSError):
+        detail = f"Windows error {error.winerror}: {error.strerror}" if getattr(error, "winerror", None) else str(error.strerror or error)
+    if code is not None:
+        detail += f" (code {code})"
+    return f"{operation} failed.\n\nFile: {path}\nReason: {detail}\n\nNothing was changed and Planning stays open.\n\n{SECURITY_EVENT_HINT}"
+
+
 def _start_updater(path: Path, args: list[str], elevated: bool) -> None:
     if not elevated:
-        subprocess.Popen([str(path), *args], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True); return
+        try:
+            subprocess.Popen([str(path), *args], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True)
+        except OSError as exc:
+            _app_logger.error("Update: could not start %s: %r (winerror %s)", path, exc, getattr(exc, "winerror", None))
+            raise RuntimeError(describe_start_failure("Starting the updater", path, exc)) from exc
+        return
     if sys.platform != "win32": raise RuntimeError("Administrator approval is required for this installation.")
     params = " ".join('"' + a.replace('"', '\\"') + '"' for a in args)
     result = ctypes.windll.shell32.ShellExecuteW(None, "runas", str(path), params, str(path.parent), 1)
-    if result <= 32: raise RuntimeError("Windows administrator approval was not granted; nothing was changed.")
+    if result <= 32:
+        _app_logger.error("Update: ShellExecute runas of %s returned %s", path, result)
+        raise RuntimeError(describe_start_failure(
+            "Starting the updater with administrator rights", path,
+            "Windows administrator approval was not granted (the prompt was cancelled, or Windows or a security program refused to run the file)", code=int(result)))
 
 
 def helper_not_started_message(launch: UpdateLaunch) -> str:
@@ -165,7 +191,7 @@ def install_update(zip_path: Path, install_dir: Path, new_version: str) -> Updat
     staged_updater = stage / "PlanningUpdater.exe"
     shutil.copy2(updater, staged_updater)
     backup = install_dir.parent / "Planning_Backup"
-    args = ["--zip", str(zip_path), "--install-dir", str(install_dir), "--backup-dir", str(backup), "--version", new_version, "--parent-pid", str(os.getpid()), "--started-marker", str(marker)]
+    args = ["--zip", str(zip_path), "--install-dir", str(install_dir), "--backup-dir", str(backup), "--version", new_version, "--parent-pid", str(os.getpid()), "--started-marker", str(marker), "--cancel-marker", str(cancel)]
     try: _start_updater(staged_updater, args, elevated)
     except Exception:
         shutil.rmtree(stage, ignore_errors=True); zip_path.unlink(missing_ok=True); raise
@@ -185,10 +211,20 @@ def _safe_extract(zip_path: Path, destination: Path) -> None:
 
 
 def consume_update_failure_notice(path: Path | None = None) -> str | None:
+    """The text of the note PlanningUpdater.exe leaves when an update fails (shown once at the next start), or None."""
     note = Path(path) if path else UPDATE_FAILURE_NOTICE
     try: raw = note.read_text(encoding="utf-8-sig")
     except OSError: return None
     note.unlink(missing_ok=True); fields = dict(line.split("=", 1) for line in raw.splitlines() if "=" in line)
-    message = f"The update to {fields.get('version', 'the new version')} was NOT installed. The previous version is still in use and nothing was lost.\n\nReason: {fields.get('reason', 'unknown')}"
+    version, state = fields.get("version", "the new version"), fields.get("state", "restored")
+    if state == "incomplete":
+        message = (f"The update to {version} FAILED and the previous version could NOT be restored completely."
+                   + (f"\n\nA full copy of it is in: {fields['backup']}" if fields.get("backup") else "")
+                   + "\n\nPlease restore that copy or install Planning again; your data in the Planning data folder was not touched.")
+    else:
+        message = f"The update to {version} was NOT installed. The previous version is still in use and nothing was lost."
+        if fields.get("restarted") == "no":
+            message += " (Windows may have refused to start it: if Planning did not open by itself, start it again.)"
+    message += f"\n\nReason: {fields.get('reason', 'unknown')}"
     if fields.get("log"): message += f"\n\nDetails: {fields['log']}"
     return message

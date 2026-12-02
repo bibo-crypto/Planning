@@ -19,6 +19,7 @@ def test_successful_update_overwrites_any_packaged_version_with_release_tag(tmp_
     (package / "Planning.exe").write_bytes(b"new executable")
     (package / "_internal" / "python312.dll").write_bytes(b"python dll")
     (package / "_internal" / "base_library.zip").write_bytes(b"stdlib")
+    (package / "PlanningUpdater.exe").write_bytes(b"updater")        # a package must carry the updater for the NEXT update
     # Deliberately stale: the updater must not trust this value.
     (package / "version.txt").write_text("0.0.1\n", encoding="ascii")
 

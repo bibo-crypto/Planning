@@ -381,9 +381,13 @@ def test_elvy_different_colour_codes_never_share_a_machine():
     assert [r.abbina for r in rows] == ["Machine 24 Cones"] * 2
 
 
-def test_kamal_same_colour_over_largest_machine_is_split():
+def test_kamal_same_colour_over_largest_machine_is_split(monkeypatch):
+    from pipelines import ordine_kamal
     from pipelines.ordine_kamal import assign_bagno_prepostato, assign_ordine_kamal_machines
 
+    # The earlier "whole lines in order" rule (SPLIT_OVER_FEWEST_MACHINES = False); the fewest-machines rule is in
+    # tests/test_kamal_machine_split.py.
+    monkeypatch.setattr(ordine_kamal, "SPLIT_OVER_FEWEST_MACHINES", False)
     rows = [_kamal("11", 400), _kamal("11", 300), _kamal("11", 30)]
     assign_ordine_kamal_machines(rows)
     # 400 alone -> 672 | 300 + 30 = 330 -> the smallest machine that holds it (384)

@@ -56,6 +56,10 @@ from gui.tree_fit import TableModel, debounced, fit_columns
 from utility.utils import logger
 
 
+# How often an open machine table looks for colours whose dyeing has just ended (they leave the table).
+MACHINE_WINDOW_TICK_MS = 20_000
+
+
 def _focus_entry_when_ready(window: tk.Toplevel, entry: ttk.Entry) -> None:
     """Raise a popup and force keyboard focus into its search field."""
     def focus_entry() -> None:
@@ -450,6 +454,7 @@ class OverviewTab(ttk.Frame):
         self._auto_refresh_id = None
         self._machine_schedule = None
         self._machine_schedule_signature = None
+        self._finished_signature = None       # which colours had finished when the dashboard was last drawn
         self._build_ui()
         self.refresh(force=True)
         self._schedule_auto_refresh()
@@ -585,7 +590,23 @@ class OverviewTab(ttk.Frame):
         # Do not touch the Treeviews while the user is on another page.
         if self.winfo_ismapped() and self._data_signature != self._current_data_signature():
             self.refresh()
+        elif self.winfo_ismapped():
+            self._refresh_machine_cards_if_a_colour_finished()
         self._schedule_auto_refresh()
+
+    def _refresh_machine_cards_if_a_colour_finished(self) -> None:
+        """Time moves on between uploads: when a colour's dyeing ends it leaves the machine cards and joins the
+        "In Q.C" ticket, so the dashboard is redrawn (same render as a data refresh)."""
+        if self._finished_signature is None:
+            return
+        copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
+        try:
+            signature = frozenset(business_logic.completed_bagno_keys(copertura))
+        except Exception:  # noqa: BLE001 -- a bad Copertura row must not stop the page refreshing
+            logger.warning("Overview: could not look for finished colours", exc_info=True)
+            return
+        if signature != self._finished_signature:
+            self.refresh(force=True)
 
     def _current_data_signature(self):
         """Return cheap revision counters maintained by the source tabs."""
@@ -814,14 +835,11 @@ class OverviewTab(ttk.Frame):
                 df.get("data_uscita", pd.Series(index=df.index)), errors="coerce"
             ).isna()
             ready_df = df.loc[cq_ready & quality_older_than_3_days & no_invoice].copy()
-        # Quality-delay alert is intentionally based on the three visible
-        # report fields, so stale Custom values cannot leak old rows into it.
-        check_df = df.iloc[0:0].copy()
-        if not df.empty:
-            cq_oo = df.get("cq", pd.Series("", index=df.index)).astype(str).str.strip().str.upper().eq("OO")
-            new_comment_cq = df.get("new_comment", pd.Series("", index=df.index)).astype(str).str.strip().str.casefold().eq("c.q")
-            days_in_qc = pd.to_numeric(df.get("days_in_qc", pd.Series(index=df.index)), errors="coerce")
-            check_df = df.loc[cq_oo & new_comment_cq & days_in_qc.gt(4)].copy()
+        # "In Q.C": everything dyed and still waiting in quality control (not only the late rows), plus the
+        # colours that just finished on a machine and therefore left that machine's table.  Based on the
+        # visible report fields, so stale Custom values cannot leak old rows into it.
+        copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
+        check_df = business_logic.build_qc_queue(df, business_logic.completed_bagno_keys(copertura))
 
         # Delivery alert: include overdue orders and orders due within the
         # next DELIVERY_ALERT_DAYS days, while excluding already shipped rows.
@@ -876,9 +894,9 @@ class OverviewTab(ttk.Frame):
         shortage_cols = ["cliente", "codice", "colore", "titolo", "ordine", "riga", "partita", "rocche", "comment", "raw_yarn_match"]
         self._add_card(3, "⚠️ In attesa di filato", str(n_shortage_colors),
                         on_click=lambda: self._open_data_ticket("Colori in attesa di filato", shortage_df, shortage_cols, "colori_filato_mancante.xlsx"))
-        check_cols = ["cliente", "codice", "colore", "titolo", "partita", "rocche", "days_in_qc", "new_comment"]
-        self._add_card(4, "⚠️ Ritardo in Q.C", f"{len(check_df):,}", alert=True,
-                        on_click=lambda: self._open_data_ticket("Ritardo in Q.C (C.Q = OO, oltre 4 giorni)", check_df, check_cols, "ritardo_in_qc.xlsx"))
+        check_cols = ["cliente", "codice", "colore", "titolo", "partita", "bagno", "rocche", "days_in_qc", "new_comment"]
+        self._add_card(4, "⚠️ In Q.C", f"{len(check_df):,}", alert=True,
+                        on_click=lambda: self._open_data_ticket("In Q.C (tinti, in attesa di controllo qualità / fattura)", check_df, check_cols, "colori_in_qc.xlsx"))
         delivery_cols = ["cliente", "codice", "colore", "titolo", "partita", "rocche", "delivery_date", "days_to_delivery", "new_comment"]
         self._add_card(5, "📅 Ritardo Consegna", f"{len(delivery_df):,}", alert=True,
                         on_click=lambda: self._open_data_ticket(f"Ritardo consegna / entro {DELIVERY_ALERT_DAYS} giorni (C.Q = OO)", delivery_df, delivery_cols, "ordini_urgenti_consegna.xlsx"))
@@ -913,7 +931,8 @@ class OverviewTab(ttk.Frame):
     def _add_machine_summary(self, situation_df: pd.DataFrame) -> None:
         """Render clickable Copertura machine totals as schedule cards."""
         copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
-        schedule = business_logic.build_machine_schedule(situation_df, copertura)
+        schedule = business_logic.build_active_machine_schedule(situation_df, copertura)
+        self._finished_signature = frozenset(business_logic.completed_bagno_keys(copertura))
         self._machine_schedule = schedule
         self._machine_schedule_signature = (
             getattr(self.situazione_tab, "_data_revision", 0),
@@ -973,7 +992,7 @@ class OverviewTab(ttk.Frame):
         if signature != self._machine_schedule_signature or self._machine_schedule is None:
             situation = getattr(self.situazione_tab, "current_df", None)
             copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
-            self._machine_schedule = business_logic.build_machine_schedule(situation, copertura)
+            self._machine_schedule = business_logic.build_active_machine_schedule(situation, copertura)
             self._machine_schedule_signature = signature
         schedule = self._machine_schedule
         if schedule.empty:
@@ -1078,6 +1097,47 @@ class OverviewTab(ttk.Frame):
         fit_columns(tree, columns, model.rows)               # widths follow the data
         render()
         search.trace_add("write", debounced(window, render))
+
+        tick_id: list = [None]
+
+        def drop_finished_colours() -> None:
+            """A colour whose dyeing has ended leaves the table (a machine with none left shows an empty one)."""
+            nonlocal machine_df
+            if machine_df.empty:
+                return
+            copertura = getattr(getattr(self, "situazione_tab", None), "loaded_frames", {}).get("copertura")
+            finished = business_logic.completed_bagno_keys(copertura)
+            if not finished:
+                return
+            keep = [business_logic.bagno_key(bagno) not in finished for bagno in machine_df["bagno"]]
+            if not all(keep):
+                machine_df = machine_df[keep].reset_index(drop=True)
+                prepare()
+                render()
+
+        def tick() -> None:
+            tick_id[0] = None
+            try:
+                if not window.winfo_exists():
+                    return
+                drop_finished_colours()
+                tick_id[0] = window.after(MACHINE_WINDOW_TICK_MS, tick)
+            except tk.TclError:
+                return                                       # the window closed while we were working
+            except Exception:  # noqa: BLE001 -- a bad Copertura row must not break the open table
+                logger.warning("Machine table: could not look for finished colours", exc_info=True)
+                tick_id[0] = window.after(MACHINE_WINDOW_TICK_MS, tick)
+
+        def stop_ticking(event) -> None:
+            if event.widget is window and tick_id[0] is not None:
+                try:
+                    window.after_cancel(tick_id[0])
+                except tk.TclError:
+                    pass
+                tick_id[0] = None
+
+        window.bind("<Destroy>", stop_ticking, add="+")
+        tick_id[0] = window.after(MACHINE_WINDOW_TICK_MS, tick)
 
         def export_visible() -> None:
             term = search.get().strip().casefold()

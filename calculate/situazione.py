@@ -777,6 +777,94 @@ def build_machine_schedule(situation_df, copertura_df, today=None) -> pd.DataFra
     return merged[columns].reset_index(drop=True)
 
 
+def completed_bagno_keys(copertura_df, now=None) -> set:
+    """Bagno keys whose dyeing has finished: every recorded ``batch_end`` is valid and at or before *now*.
+
+    Timestamps are normalized to UTC; timezone-naive source values are explicitly interpreted as UTC.
+    If a Bagno occurs more than once, its latest valid end controls visibility, so it counts as finished
+    only after all of its recorded batches have finished.  Missing/invalid end times mean completion is
+    unknown, so that Bagno is NOT reported as finished.
+    """
+    if copertura_df is None or getattr(copertura_df, "empty", True):
+        return set()
+    if "batch_end" not in copertura_df.columns:
+        return set()
+    # Always compare against UTC. A naive injected timestamp is treated as UTC
+    # for deterministic tests; the real clock must be requested as UTC directly.
+    current = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    current = current.tz_localize("UTC") if current.tzinfo is None else current.tz_convert("UTC")
+    ends = copertura_df[["bagno", "batch_end"]].copy()
+    ends["_bagno_key"] = ends["bagno"].map(bagno_key)
+    def _as_utc(value):
+        try:
+            parsed = pd.Timestamp(value)
+        except (TypeError, ValueError):
+            return pd.NaT
+        if pd.isna(parsed):
+            return pd.NaT
+        return parsed.tz_localize("UTC") if parsed.tzinfo is None else parsed.tz_convert("UTC")
+
+    # Parse one value at a time: a single Series-wide ``to_datetime`` call can
+    # turn valid rows into NaT when Excel-derived values mix ISO formats and
+    # timezone-aware strings.
+    ends["_batch_end"] = ends["batch_end"].map(_as_utc)
+    grouped = ends.groupby("_bagno_key")["_batch_end"].agg(
+        total="size",
+        valid="count",
+        latest="max",
+    )
+    return set(
+        grouped.index[
+            grouped["valid"].eq(grouped["total"])
+            & grouped["latest"].le(current)
+        ]
+    )
+
+
+def build_qc_queue(df, completed_keys=None) -> pd.DataFrame:
+    """Every colour that was dyed and is still waiting in quality control (the Overview "In Q.C" ticket).
+
+    Two groups, both still queued in quality (``C.Q == "OO"``):
+    * rows whose New Comment is already "C.Q" -- all of them, however many days they have been waiting;
+    * rows whose Bagno has just finished on a machine (*completed_keys*, from ``completed_bagno_keys``) but
+      whose End Prod. has not reached the Situazione yet -- they left the machine table, so they land here.
+      Rows already shipped (New Comment "Spedita") or already invoiced (``data_uscita`` set) are never added.
+    The result keeps the order and columns of *df*; it is a copy.
+    """
+    if df is None or getattr(df, "empty", True):
+        return pd.DataFrame() if df is None else df.iloc[0:0].copy()
+
+    def _column(name):
+        return df[name] if name in df.columns else pd.Series("", index=df.index)
+
+    cq_oo = _column("cq").astype(str).str.strip().str.upper().eq("OO")
+    new_comment = _column("new_comment").astype(str).str.strip().str.casefold()
+    queue = cq_oo & new_comment.eq("c.q")
+    if completed_keys and "bagno" in df.columns:
+        on_finished_bagno = df["bagno"].map(bagno_key).isin(completed_keys)
+        not_invoiced = pd.to_datetime(_column("data_uscita"), errors="coerce").isna()
+        queue = queue | (cq_oo & on_finished_bagno & new_comment.ne("spedita") & not_invoiced)
+    return df.loc[queue].copy()
+
+
+def build_active_machine_schedule(situation_df, copertura_df, today=None, now=None) -> pd.DataFrame:
+    """Build the machine queue without batches whose dyeing has finished.
+
+    ``build_machine_schedule`` is also used for planning future orders and is
+    intentionally date-based. The per-machine Treeviews, however, represent
+    the current queue: a Copertura batch with a real ``batch_end`` at or before
+    *now* must no longer be shown there (see ``completed_bagno_keys`` for the
+    timezone and duplicate-Bagno rules).
+    """
+    schedule = build_machine_schedule(situation_df, copertura_df, today=today)
+    if schedule.empty:
+        return schedule
+    completed = completed_bagno_keys(copertura_df, now)
+    if not completed:
+        return schedule
+    return schedule.loc[~schedule["bagno"].map(bagno_key).isin(completed)].reset_index(drop=True)
+
+
 # ---------------------------------------------------------------------------
 # Price validation -- flags Situazione rows whose Prezzo looks wrong.
 # Checked: an exact 0.01 value (a known placeholder/data-entry mistake in

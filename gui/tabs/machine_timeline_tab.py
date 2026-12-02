@@ -5,7 +5,8 @@ machine_timeline_tab.py
   * one row per machine, one rectangle per colour, text "codice - colore - bagno";
   * the rectangle takes the colour of the batch (Produzione, column ``Color RGB``);
   * the RED LINE is "now" and never moves on screen: the time scrolls under it, to
-    the left.  Everything left of it is finished (faded + check mark), what is
+    the left.  Everything left of it is dyed (faded + check mark) and is wiped from the
+    page automatically a week after it was dyed (``timeline.TIMELINE_RETENTION_DAYS``); what is
     running has a green frame, everything to the right is still to come;
   * hovering a rectangle shows all its data (no click needed);
   * clicking a machine name opens that machine's table (same window as the
@@ -46,7 +47,7 @@ _FIELD_LABELS = {
     "prezzo": "Prezzo Ord.", "prezzo_lisini": "Prezzo Listini", "comment": "Commento",
     "raw_yarn_match": "Filato Disponibile", "days_to_delivery": "Giorni alla consegna",
 }
-_STATUS_TEXT = {"done": "Finished", "running": "On the machine now", "queued": "Queued"}
+_STATUS_TEXT = {"done": "Dyed", "running": "On the machine now", "queued": "Queued"}
 _MAX_ROWS_IN_TIP = 4
 
 
@@ -176,7 +177,7 @@ class MachineTimelineTab(ttk.Frame):
         status_row.columnconfigure(0, weight=1)
         self._status = ttk.Label(status_row, text="", anchor="w", justify="left", padding=(8, 3))
         self._status.grid(row=0, column=0, sticky="ew")
-        self._legend = ttk.Label(status_row, text="✔ done   ▶ running   red = no colours   grey = colour not in Produzione",
+        self._legend = ttk.Label(status_row, text="✔ dyed   ▶ running   red = no colours left   grey = colour not in Produzione",
                                  foreground="#475467", padding=(8, 3))
         self._legend.grid(row=0, column=1, sticky="e")
         # a long message wraps onto a second line instead of running under the legend
@@ -196,12 +197,12 @@ class MachineTimelineTab(ttk.Frame):
         self._draw_labels()
 
     def _compute_machine_state(self, now: datetime) -> dict[int, tuple[str, int]]:
-        """'finished' = everything queued on the machine is already dyed; 'working' = something left;
-        'empty' = nothing on the machine in Copertura."""
+        """'working' = at least one colour still to dye on the machine; 'empty' = none left (nothing in
+        Copertura, or everything on it is already dyed).  There is no third "finished" state."""
         state = {machine: ("empty", 0) for machine in self._machines}
         for machine, (entries, _starts, _prefix_ends, sorted_ends) in self._block_index.items():
             left = len(entries) - bisect_right(sorted_ends, now)
-            state[machine] = ("working" if left else "finished", left)
+            state[machine] = ("working", left) if left else ("empty", 0)
         return state
 
     def _index_blocks(self) -> None:
@@ -238,10 +239,8 @@ class MachineTimelineTab(ttk.Frame):
             state, left = self._machine_state.get(machine, ("empty", 0))
             if state == "empty":
                 fill, edge, text, sub_text, sub = "#dc2626", "#7f1d1d", "#ffffff", "#ffe4e6", "no colours"
-            elif state == "working":
-                fill, edge, text, sub_text, sub = "#dbeafe", "#1e3a8a", "#16324f", "#334155", f"{left} to dye"
             else:
-                fill, edge, text, sub_text, sub = "#e2e8f0", "#64748b", "#334155", "#475467", "✔ finished"
+                fill, edge, text, sub_text, sub = "#dbeafe", "#1e3a8a", "#16324f", "#334155", f"{left} to dye"
             tag = f"machine{machine}"
             padding = max(2, min(6, row_height // 9))
             x1, x2, top, bottom = 5, self.LABEL_W - 7, y1 + padding, y2 - padding
@@ -313,11 +312,10 @@ class MachineTimelineTab(ttk.Frame):
         x_now = self._x(now, left)
         if x_now > 0:                                                    # the past, slightly tinted
             main.create_rectangle(0, 0, min(x_now, width), height, fill="#f3f4f6", outline="")
-        for index, machine in enumerate(self._machines):             # red row: no colours; grey row: all dyed
-            kind = self._machine_state.get(machine, ("", 0))[0]
-            if kind in ("empty", "finished"):
+        for index, machine in enumerate(self._machines):             # red row: no colour left to dye
+            if self._machine_state.get(machine, ("", 0))[0] == "empty":
                 main.create_rectangle(0, index * row_height, width, (index + 1) * row_height,
-                                      fill="#fee2e2" if kind == "empty" else "#e5e7eb", outline="")
+                                      fill="#fee2e2", outline="")
         for index in range(len(self._machines) + 1):
             main.create_line(0, index * row_height, width, index * row_height, fill="#d0d5dd")
 
@@ -451,7 +449,7 @@ class MachineTimelineTab(ttk.Frame):
             finished = bisect_right(self._sorted_ends, now)
             started = bisect_right(self._sorted_starts, now)
             missing = int((~blocks["has_color"]).sum())
-            message = (f"{len(blocks)} colours: {finished} finished, "
+            message = (f"{len(blocks)} colours: {finished} dyed, "
                        f"{started - finished} on machines, {len(blocks) - started} queued")
             if missing:
                 message += f"  |  {missing} without a Produzione colour (grey)"
@@ -871,8 +869,17 @@ class MachineTimelineTab(ttk.Frame):
             return
         situation = getattr(self.situazione_tab, "current_df", None)
         copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
-        schedule = business_logic.build_machine_schedule(situation, copertura)
+        schedule = business_logic.build_active_machine_schedule(situation, copertura)
         self._open_machine_schedule(machine, schedule)
+
+    def _purge_expired(self) -> None:
+        """Wipe the colours that left the timeline since the blocks were built (time moves on between data changes)."""
+        if not len(self._sorted_ends) or not timeline.block_expired(self._sorted_ends[0], datetime.now()):
+            return                                           # the oldest colour is still inside its week
+        self._blocks = timeline.drop_expired(self._blocks, datetime.now())
+        self._index_blocks()
+        self._highlight = None
+        self._hide_tip()
 
     # ---------------------------------------------------------------- timer
     def _schedule_tick(self) -> None:
@@ -884,6 +891,7 @@ class MachineTimelineTab(ttk.Frame):
             return
         if self.winfo_ismapped():
             if not self.refresh_data():
+                self._purge_expired()
                 self._draw()                 # the time has moved: the colours slide left under the red line
         self._schedule_tick()
 

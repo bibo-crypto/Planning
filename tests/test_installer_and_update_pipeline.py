@@ -273,14 +273,17 @@ def test_rollback_failure_is_reported_in_failure_notice(tmp_path, monkeypatch):
     calls = {"n": 0}
     def fail_rollback(source, target):
         calls["n"] += 1
-        if calls["n"] == 2: raise OSError("simulated rollback lock")
+        if calls["n"] >= 2: raise OSError("simulated rollback lock")          # the lock never goes away: every restore attempt fails
         return real_copy(source, target)
     monkeypatch.setattr(updater_main, "copy_package", fail_rollback)
+    monkeypatch.setattr(updater_main.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(updater_main, "show_message", lambda *_args: None)
     args = argparse.Namespace(zip=str(zip_path), install_dir=str(install_dir), backup_dir=str(tmp_path / "backup"),
                               version="1.3.8", parent_pid=0, log=str(tmp_path / "updater.log"), started_marker=None)
     assert updater_main.run(args) == 1
     note = tmp_path / "localappdata" / "Planning" / "update_failed.txt"
-    assert "rollback failed" in note.read_text(encoding="utf-8")
+    text = note.read_text(encoding="utf-8")
+    assert "state=incomplete" in text and "backup=" in text                  # the user is told the previous version is NOT fully back
 
 
 def test_package_sync_removes_stale_app_files_but_preserves_user_data(tmp_path):

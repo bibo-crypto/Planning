@@ -305,6 +305,8 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         self._disarm_startup_watchdog()
         # The line the packaged-EXE smoke test (ci/smoke_exe.py) waits for: proof that the loading screen was left.
         logger.info("Planning started: all pages built (v%s)", APP_VERSION)
+        from utility.health import write_update_health_marker
+        write_update_health_marker()          # only does anything while an update waits for it
         self._show_update_failure_notice()
         self._check_for_updates()
 

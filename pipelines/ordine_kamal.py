@@ -22,7 +22,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 import re
 
-from calculate.abbina_calculator import MACHINE_CODES, _smallest_fitting_machine, split_into_batches
+from calculate.abbina_calculator import (
+    MACHINE_CAPACITIES,
+    MACHINE_CODES,
+    _smallest_fitting_machine,
+    plan_machine_batches,
+    split_into_batches,
+)
 from calculate.bagno import sequence_bagno
 from parsers.dfm_lookup import find_articolo_by_titolo, lookup_dfm_color_by_name
 from parsers.kamal_parser import KamalOrderRow
@@ -36,6 +42,11 @@ from pipelines.ordini_elvy import (
 from utility.utils import clean_text, logger
 
 CLIENTE_CODE = 3019
+
+# A colour whose total is bigger than the largest machine is split over the FEWEST machines: the largest machine is taken off
+# (1056 -> 672, the remaining 384 goes to the smallest machine that holds it) and a line that straddles two machines becomes two
+# lines.  False restores the earlier behaviour (whole lines in order, each batch up to the largest machine).
+SPLIT_OVER_FEWEST_MACHINES = True
 KAMAL_ARTICLE_PREFIX = "C170"
 
 
@@ -144,15 +155,60 @@ def assign_ordine_kamal_machines(rows: list[OrdineKamalRow]) -> None:
     if current_group:
         groups.append(current_group)
 
+    extras: dict[int, list[OrdineKamalRow]] = {}
     for group in groups:
-        batch_ids = split_into_batches([r.peso_kg for r in group])
-        for batch in sorted(set(batch_ids)):
-            batch_rows = [r for r, b in zip(group, batch_ids) if b == batch]
-            capacity = _smallest_fitting_machine(sum(r.peso_kg or 0.0 for r in batch_rows))
-            for r in batch_rows:
-                r.macchina = MACHINE_CODES.get(capacity)
-                r.abbina = f"Machine {capacity} Cones"
-                r.batch_no = batch
+        total = sum(r.peso_kg or 0.0 for r in group)
+        if SPLIT_OVER_FEWEST_MACHINES and total > MACHINE_CAPACITIES[-1] + 1e-9:
+            extras.update(_split_over_fewest_machines(group))
+        else:
+            _assign_whole_lines(group)
+    if extras:                       # a line that straddled two machines is now two lines, right after each other
+        rows[:] = [piece for row in rows for piece in [row, *extras.get(id(row), [])]]
+
+
+def _assign_whole_lines(group: list[OrdineKamalRow]) -> None:
+    """Lines in order, a batch never above the largest machine, each batch on its smallest fitting machine."""
+    batch_ids = split_into_batches([r.peso_kg for r in group])
+    for batch in sorted(set(batch_ids)):
+        batch_rows = [r for r, b in zip(group, batch_ids) if b == batch]
+        capacity = _smallest_fitting_machine(sum(r.peso_kg or 0.0 for r in batch_rows))
+        for r in batch_rows:
+            r.macchina = MACHINE_CODES.get(capacity)
+            r.abbina = f"Machine {capacity} Cones"
+            r.batch_no = batch
+
+
+def _split_over_fewest_machines(group: list[OrdineKamalRow]) -> dict[int, list[OrdineKamalRow]]:
+    """Fill the machines of ``plan_machine_batches`` one after the other; returns {id(line): the extra lines it was split into}."""
+    total = round(sum(r.peso_kg or 0.0 for r in group), 6)
+    plan = plan_machine_batches(total)
+    loads = plan[:-1] + [round(total - sum(plan[:-1]), 6)]            # every machine but the last is full; the last takes the rest
+    extras: dict[int, list[OrdineKamalRow]] = {}
+    slot, room = 0, loads[0]
+    for row in group:
+        need = round(row.peso_kg or 0.0, 6)
+        pieces = []
+        while True:
+            take = min(need, room) if need > 0 else 0.0
+            if need > 0 and take <= 1e-9 and slot < len(plan) - 1:     # this machine is full: next one
+                slot, room = slot + 1, loads[slot + 1]
+                continue
+            piece = row if not pieces else replace(row)
+            piece.peso_kg = round(take, 6) if (need - take) > 1e-9 else round(need, 6)
+            piece.macchina = MACHINE_CODES.get(plan[slot])
+            piece.abbina = f"Machine {plan[slot]} Cones"
+            piece.batch_no = slot
+            pieces.append(piece)
+            room = round(room - piece.peso_kg, 6)
+            need = round(need - piece.peso_kg, 6)
+            if need <= 1e-9:
+                break
+            slot, room = min(slot + 1, len(plan) - 1), loads[min(slot + 1, len(plan) - 1)]
+        if len(pieces) > 1:
+            extras[id(row)] = pieces[1:]
+            logger.info("Ordine Kamal: a line of %s kg is split over %d machines (%s)", sum(p.peso_kg for p in pieces), len(pieces),
+                        ", ".join(f"{p.peso_kg:g} kg on {p.abbina}" for p in pieces))
+    return extras
 
 
 def _expand_oversized_rows(rows: list[OrdineKamalRow]) -> None:
@@ -163,8 +219,6 @@ def _expand_oversized_rows(rows: list[OrdineKamalRow]) -> None:
     the smallest capacity that can hold it.  This preserves the requested
     1056 -> 672 + 384 allocation while keeping all other grouping rules intact.
     """
-    from calculate.abbina_calculator import MACHINE_CAPACITIES
-
     largest = MACHINE_CAPACITIES[-1]
     expanded: list[OrdineKamalRow] = []
     for row in rows:
