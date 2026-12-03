@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NON_GUI_LAYERS = ("calculate", "parsers", "pipelines", "exporters", "utility")
 # exporters/biglietti: each module may import only from the modules before it in this list.
-BIGLIETTI_ORDER = ["records", "fields", "machines", "loaders", "lookups", "enrichment",
+BIGLIETTI_ORDER = ["records", "fields", "machines", "loaders", "biglietti_source", "lookups", "enrichment",
                    "workbook_io", "excel_writer", "shared_workbook", "word_writer"]
 
 

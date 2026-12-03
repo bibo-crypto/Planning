@@ -108,6 +108,14 @@ from exporters.biglietti.loaders import (  # noqa: F401
     load_order,
 )
 
+# Data Biglietti + WINCOINT (ملفا صفحة Biglietti) -> OrderRecord
+from exporters.biglietti.biglietti_source import (  # noqa: F401
+    BigliettiInputError,
+    MissingPartitaError,
+    load_biglietti_order,
+    locate_columns,
+)
+
 # إثراء السجلات (سعر، كثافة، ماكينة، VMM22) وبناء صفوف الفيلاتو
 from exporters.biglietti.enrichment import (  # noqa: F401
     _filato_rows,

@@ -34,6 +34,7 @@ SOURCES: "OrderedDict[str, tuple[str, str]]" = OrderedDict([
     ("produzione", ("Produzione", "Produzione (production + colours)")),
     ("copertura", ("Copertura", "Copertura (machine schedule)")),
     ("wincoint", ("Wincoint", "Wincoint (customer orders)")),
+    ("data_biglietti", ("Data Biglietti", "Data Biglietti (Dispo export)")),
     ("uscita", ("Uscita", "Uscita (warehouse exit)")),
     ("qualita", ("Qualità", "Qualità (quality check)")),
 ])
@@ -52,6 +53,8 @@ PAGE_SOURCES: dict[str, list[str]] = {
     "ordine_elvy": ["dfm", "listini", "magazino", "lotti"],
     # Biglietti: Articoli (titolo/marca), Densità, Magazino (stock), Listini (prices).
     "biglietti": ["articoli", "densita", "magazino", "listini"],
+    # Biglietti's two input files: the Dispo export and the customer orders (customer + comment by Partita).
+    "biglietti_inputs": ["data_biglietti", "wincoint"],
     "magazino": ["magazino", "lotti"],
     "prezzi": ["listini", "articoli"],
     "situazione_extra": ["magazino", "lotti", "densita"],
@@ -68,6 +71,8 @@ _UPLOAD_NAME = {
 }
 # source key -> normalized SQLite snapshot written by the upload
 _SNAPSHOT_NAME = {"magazino": "magazino_summary", "lotti": "lotti_summary", "densita": "densita_lookup"}
+# Sources that are only a file path (read when a conversion runs), with no SQLite snapshot
+_FILE_ONLY_SOURCES = frozenset({"data_biglietti"})
 # source key -> path_manager key
 _PATH_KEY = {"produzione": "produzione", "articoli": "articoli", "listini": "listini", "densita": "densita"}
 
@@ -135,6 +140,9 @@ _LEGACY_CACHES: dict[str, tuple[tuple[str, str], ...]] = {
 
 def is_ready(key: str) -> bool:
     """True when the data of that source is stored in the program (SQLite), whatever page loaded it."""
+    if key in _FILE_ONLY_SOURCES:
+        path = stored_path(key)
+        return bool(path) and os.path.isfile(path)
     try:
         from utility import situazione_db as db
         if key in _UPLOAD_NAME:

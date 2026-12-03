@@ -26,6 +26,7 @@ from exporters.biglietti_exporter import (
     enrich_records,
     export_word,
     export_workbook,
+    load_biglietti_order,
     load_el_kamal_order,
     load_order,
 )
@@ -54,6 +55,9 @@ class ConversionRequest:
     # Columns switched off in the column picker: {sheet title: labels} for the Excel sheets,
     # and the labels of the customer's own sheet are also left empty on the Word tickets.
     hidden_columns: Mapping[str, Collection[str]] = field(default_factory=dict)
+    # Biglietti page: ``data_path`` is then the Data Biglietti file and this is the WINCOINT file.
+    # None = the older inputs (an ERP order dump + an optional Dispo-Bagno file).
+    wincoint_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -75,13 +79,22 @@ class ConversionResult:
     tickets: int = 0
 
 
-def customer_records(kind: str, data_path: Path, dispo_path: Path | None):
+def customer_records(kind: str, data_path: Path, dispo_path: Path | None, wincoint_path: Path | None = None):
     """(records, raw_rows, order_format) of ``kind`` read from the order file.
+
+    With ``wincoint_path`` the order is read from Data Biglietti (``data_path``) completed from
+    WINCOINT, and ``dispo_path`` is not used.
 
     An Ordine Kamal workbook belongs to the EL KAMAL page only; an ERP dump holds every
     customer and is filtered here.  Raises ValueError when the file has no row for the
     customer (or is the wrong kind of file for it)."""
     code, _name = CUSTOMERS[kind]
+    if wincoint_path is not None:
+        records, raw = load_biglietti_order(data_path, wincoint_path)
+        records = [record for record in records if record.customer_code == code]
+        if not records:
+            raise ValueError(f"No {CUSTOMERS[kind][1].replace('_', ' ')} rows (customer {code}) found in Data Biglietti + WINCOINT.")
+        return records, raw, "BIGLIETTI"
     order_format = detect_order_format(data_path)
     if order_format == "EL_KAMAL":
         if kind != "el_kamal":
@@ -99,16 +112,18 @@ def convert_customer(request: ConversionRequest, sources: CommonSources) -> Conv
     """Convert the order of ``request.kind`` and return what was created."""
     if not request.template or not Path(request.template).is_file():
         raise ValueError("Forma Biglietti not found. Select the Biglietti.docx template first.")
-    records, raw, _format = customer_records(request.kind, request.data_path, request.dispo_path)
+    records, raw, _format = customer_records(request.kind, request.data_path, request.dispo_path, request.wincoint_path)
     if request.kind == "el_kamal":
         return _convert_kamal(request, records, raw, sources)
     return _convert_shared_customer(request, records, raw, sources)
 
 
-def _enrich(records, customer: str, sources: CommonSources) -> None:
+def _enrich(records, customer: str, sources: CommonSources, request: ConversionRequest | None = None) -> None:
     enrich_records(
         records, customer, codes_map=sources.codes_map, densita_map=sources.densita_map,
         vmm_ratio_map=sources.vmm_ratio_map, price_lookup=sources.price_lookup,
+        # Data Biglietti carries the machine of every row: it is not worked out from the cones
+        keep_machine=bool(request is not None and request.wincoint_path),
     )
 
 
@@ -136,7 +151,7 @@ def _convert_shared_customer(request: ConversionRequest, records, raw, sources: 
     xlsx, docx = out_dir / f"{stem}{suffix}.xlsx", out_dir / f"{stem}{suffix}.docx"
     pgx_docx = docx.with_name(f"{docx.stem}-pg-x{docx.suffix}")
 
-    _enrich(records, customer, sources)
+    _enrich(records, customer, sources, request)
     export_workbook(xlsx, records, raw, include_filato=True, stem=stem, customer=customer,
                     magazino_summary=sources.magazino_summary, hidden_columns=request.hidden_columns)
     result = ConversionResult(tickets=len(records), files=[xlsx])
@@ -178,7 +193,7 @@ def _convert_kamal(request: ConversionRequest, records, raw, sources: CommonSour
     excel_stem = build_el_kamal_excel_stem(records)
     xlsx, docx = out_dir / f"{excel_stem}_EL_KAMAL.xlsx", out_dir / f"{ticket_stem}.docx"
 
-    _enrich(records, "EL_KAMAL", sources)
+    _enrich(records, "EL_KAMAL", sources, request)
     export_workbook(xlsx, records, raw, include_filato=True, stem=ticket_stem, customer="EL_KAMAL",
                     magazino_summary=sources.magazino_summary,
                     hide_kamal_quantities=request.hide_kamal_quantities,

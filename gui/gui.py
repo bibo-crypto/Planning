@@ -1047,6 +1047,9 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
             self._magazino_tab._on_upload_lotti(path)
         elif key == "densita":
             self._upload_densita(path)
+        elif key == "data_biglietti":
+            # only a path: the file is read when a conversion runs, so remember it for every page now
+            source_hub.mirror_path(key, path)
         else:
             raise ValueError(f"Unknown source: {key}")
         self._finish_upload_when_done(key, path, datetime.now())

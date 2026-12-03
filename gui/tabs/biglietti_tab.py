@@ -26,6 +26,7 @@ from utility.column_selection import load_hidden
 from utility.densita_cache import load_densita_cache, save_densita_cache
 from utility.magazino_cache import load_magazino_cache
 from utility.prezzi_cache import load_prezzi_cache
+from utility import source_hub
 from utility.path_manager import save_source, source_path
 from utility.email_compose import (
     EmailAutocomplete,
@@ -165,13 +166,13 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         page.columnconfigure(0, weight=1)
         input_box = ttk.LabelFrame(page, text=" 1. Main input files (required) ", style="Section.TLabelframe")
         input_box.pack(fill="x", pady=(0, 10)); input_box.columnconfigure(1, weight=1)
-        ttk.Button(input_box, text="📂 Select Order Data", command=self._pick_data, width=24).grid(row=0, column=0, sticky="w", pady=4)
-        data_label = ttk.Label(input_box, text="No file selected", foreground="grey", anchor="w")
-        data_label.grid(row=0, column=1, sticky="ew", padx=(10, 0), pady=4)
-        ttk.Button(input_box, text="📂 Select Dispo-Bagno", command=self._pick_dispo, width=24).grid(row=1, column=0, sticky="w", pady=4)
-        dispo_label = ttk.Label(input_box, text="No file selected (optional if embedded)", foreground="grey", anchor="w")
-        dispo_label.grid(row=1, column=1, sticky="ew", padx=(10, 0), pady=4)
-        self._source_labels["data"].append(data_label); self._source_labels["dispo"].append(dispo_label)
+        # The two input files: Data Biglietti (the Dispo export) and WINCOINT (customer + order comment).
+        # Both are shared sources: a file uploaded here is known to every page that has the same button.
+        if self._source_bar_factory is not None:
+            self._source_bar_factory(input_box, "biglietti_inputs").grid(row=0, column=0, columnspan=2, sticky="w", pady=4)
+        else:
+            ttk.Button(input_box, text="📂 Data Biglietti", command=lambda: self._pick_input("data_biglietti"), width=24).grid(row=0, column=0, sticky="w", pady=4)
+            ttk.Button(input_box, text="📂 Wincoint", command=lambda: self._pick_input("wincoint"), width=24).grid(row=1, column=0, sticky="w", pady=4)
 
         template_box = ttk.LabelFrame(page, text=" 2. Ticket template ", style="Section.TLabelframe")
         template_box.pack(fill="x", pady=(0, 10)); template_box.columnconfigure(1, weight=1)
@@ -550,6 +551,19 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
     def _pick_file(self, title, filetypes=None):
         return filedialog.askopenfilename(title=title, filetypes=filetypes or [("Excel files", "*.xlsx;*.xlsm"), ("All files", "*.*")])
 
+    def _pick_input(self, key: str) -> None:
+        """Fallback (no shared source bar): choose Data Biglietti / Wincoint and remember it in the shared path store."""
+        p = self._pick_file(f"Select {source_hub.long_name(key)}")
+        if p:
+            source_hub.mirror_path(key, p)
+
+    def _input_files(self) -> tuple[Path | None, Path | None]:
+        """(Data Biglietti, Wincoint) as saved by whichever page uploaded them; None when missing on disk."""
+        def existing(key: str) -> Path | None:
+            value = source_hub.stored_path(key)
+            return Path(value) if value and Path(value).is_file() else None
+        return existing("data_biglietti"), existing("wincoint")
+
     def _pick_data(self):
         p = self._pick_file("Select Order Data File")
         if p:
@@ -665,29 +679,27 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         none is chosen the operator gets a warning and the Shared Orders page opens.
         EL KAMAL does not use that workbook.
         """
+        from exporters.biglietti_exporter import BigliettiInputError
         from pipelines.create_conversion import ConversionRequest, customer_records
 
         kind, title = customer.lower(), customer.replace("_", " ")
         if kind in SHARED_ORDER_KINDS and not self._ensure_show_orders_file(title):
             return
-        if not self.data_path or not self.data_path.is_file():
-            return messagebox.showwarning("Missing Input", "Please select the Order Data file first.")
+        data_biglietti, wincoint = self._input_files()
+        if data_biglietti is None:
+            return messagebox.showwarning("Missing Input", "Please upload the Data Biglietti file first.")
+        if wincoint is None:
+            return messagebox.showwarning("Missing Input", "Please upload the Wincoint file first.")
         if not self.template_path or not self.template_path.is_file():
             return messagebox.showwarning("Missing Input", "Please select the Forma Biglietti (Biglietti.docx) template first.")
-        from exporters.input_check import check_order_file
-        problems = check_order_file(kind, self.data_path, self.dispo_path)
-        if problems and not messagebox.askyesno(
-            "Check the Order Data file",
-            "The file looks incomplete:\n\n" + "\n".join(f"• {p}" for p in problems)
-            + "\n\nConvert anyway?", icon="warning",
-        ):
-            return
         try:
-            customer_records(kind, self.data_path, self.dispo_path)
+            customer_records(kind, data_biglietti, None, wincoint)
+        except BigliettiInputError as exc:
+            return messagebox.showwarning("Check the input files", str(exc))
         except ValueError as exc:
             return messagebox.showwarning(f"No {title} Rows", str(exc))
         except Exception as exc:  # noqa: BLE001
-            return messagebox.showerror("Read Error", f"Could not read the Order Data file:\n{exc}")
+            return messagebox.showerror("Read Error", f"Could not read Data Biglietti / Wincoint:\n{exc}")
         if not self._ensure_folder(kind):
             return
         filato_dir = None
@@ -697,7 +709,7 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
             filato_dir = self.filato_output_dir
         # Snapshot the Tk state before entering the worker thread.
         request = ConversionRequest(
-            kind=kind, data_path=self.data_path, dispo_path=self.dispo_path, template=self.template_path,
+            kind=kind, data_path=data_biglietti, dispo_path=None, wincoint_path=wincoint, template=self.template_path,
             output_dir=Path(getattr(self, f"{kind}_output_dir")), filato_dir=filato_dir,
             shared_excel=self.shared_excel_path if kind in SHARED_ORDER_KINDS else None,
             hide_kamal_quantities=self.kamal_hide_quantities.get(),

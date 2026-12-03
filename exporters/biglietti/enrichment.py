@@ -36,6 +36,7 @@ def enrich_records(
     densita_map: dict[int, dict[str, Any]] | None = None,
     vmm_ratio_map: dict[int, float] | None = None,
     price_lookup: dict[tuple, tuple] | None = None,
+    keep_machine: bool = False,
 ) -> None:
     """Fills in Titolo, Commento, M/C, KG, Densita, Color Tube, VMM22,
     Prezzo and the MED "Partita MED"/"Cliente MED" pair, in place.
@@ -48,8 +49,9 @@ def enrich_records(
     price_lookup = price_lookup or {}
 
     # --- M/C: group by Bagno, sum Rocche (+ MED Polmoni bonus). EL KAMAL's
-    # own source already gives a correct M/C per row, so it's left alone.
-    if customer != "EL_KAMAL":
+    # own source already gives a correct M/C per row, so it's left alone -- and so does
+    # Data Biglietti (keep_machine): it carries the machine code of every row.
+    if customer != "EL_KAMAL" and not keep_machine:
         groups: dict[str, list[OrderRecord]] = {}
         for r in records:
             groups.setdefault(r.bagno or "", []).append(r)
