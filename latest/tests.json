@@ -2,9 +2,9 @@
   "workflow": "tests",
   "conclusion": "success",
   "sha": "cd84676",
-  "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/46588253460",
-  "written": "2026-12-01 06:15 UTC",
+  "branch": "v1.4.3",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/47178118945",
+  "written": "2026-12-03 18:55 UTC",
   "jobs": [
     {
       "name": "pytest (3.14)",
