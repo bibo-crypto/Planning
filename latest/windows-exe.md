@@ -1,8 +1,8 @@
 # windows-exe — SUCCESS
 
-- commit: `3bb3d07` on `main` — biglietti tab updated
-- run: https://github.com/bibo-crypto/Planning/actions/runs/47189857821
-- event: push   |   report written: 2026-12-03 19:55 UTC
+- commit: `59249b3` on `main` — test(create): isolate Elvy conversion inputs
+- run: https://github.com/bibo-crypto/Planning/actions/runs/47531440902
+- event: push   |   report written: 2026-12-05 14:39 UTC
 
 ## Jobs
 
@@ -19,10 +19,10 @@ No pytest.log artifact for this run.
 - result: **OK** — `Planning started` logged 2× (expected 2: empty profile, then restart)
 
 ```
-2026-12-03 19:55:24  INFO      Planning v1.3.11 starting (data folder: D:\a\_temp\planning-smoke\LocalAppData\Planning)
-2026-12-03 19:55:26  INFO      Startup timing: database 0.03 s | page imports 0.24 s | widgets 2.26 s | total 2.52 s
-2026-12-03 19:55:26  INFO      Planning started: all pages built (v1.3.11)
-2026-12-03 19:55:28  INFO      Planning v1.3.11 starting (data folder: D:\a\_temp\planning-smoke\LocalAppData\Planning)
-2026-12-03 19:55:29  INFO      Startup timing: database 0.02 s | page imports 0.29 s | widgets 0.65 s | total 0.95 s
-2026-12-03 19:55:29  INFO      Planning started: all pages built (v1.3.11)
+2026-12-05 14:38:54  INFO      Planning v1.3.11 starting (data folder: D:\a\_temp\planning-smoke\LocalAppData\Planning)
+2026-12-05 14:38:56  INFO      Startup timing: database 0.03 s | page imports 0.27 s | widgets 2.01 s | total 2.30 s
+2026-12-05 14:38:56  INFO      Planning started: all pages built (v1.3.11)
+2026-12-05 14:38:58  INFO      Planning v1.3.11 starting (data folder: D:\a\_temp\planning-smoke\LocalAppData\Planning)
+2026-12-05 14:38:59  INFO      Startup timing: database 0.02 s | page imports 0.30 s | widgets 0.65 s | total 0.97 s
+2026-12-05 14:38:59  INFO      Planning started: all pages built (v1.3.11)
 ```
