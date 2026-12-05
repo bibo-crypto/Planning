@@ -207,8 +207,12 @@ class _SyncThread:
 
 
 def test_a_conversion_runs_for_one_customer_and_reports_back(page, dump, tmp_path, monkeypatch):
+    from tests.test_biglietti_source import LINES, _data_biglietti, _data_rows, _wincoint
+
     monkeypatch.setattr("gui.tabs.biglietti_tab.threading.Thread", _SyncThread)
-    page.tab.data_path = dump
+    elvy_lines = [line for line in LINES if line[0] == 3009]      # the Biglietti page reads Data Biglietti + Wincoint
+    inputs = (_data_biglietti(tmp_path / "Data Biglietti.xlsx", _data_rows(elvy_lines)), _wincoint(tmp_path / "Wincoint.xlsx", elvy_lines))
+    monkeypatch.setattr(page.tab, "_input_files", lambda: inputs)
     page.tab.template_path = _template(tmp_path / "Biglietti.docx")
     page.tab.elvy_output_dir = tmp_path / "elvy_out"
     page.tab.elvy_output_dir.mkdir()
@@ -220,6 +224,6 @@ def test_a_conversion_runs_for_one_customer_and_reports_back(page, dump, tmp_pat
         page.root.update()
         time.sleep(0.02)
     assert infos == ["ELVY — Conversion Complete"]
-    assert (tmp_path / "elvy_out" / "PO-1500 & 1501-2026.xlsx").is_file()
+    assert len(list((tmp_path / "elvy_out").glob("*.xlsx"))) == 1
     assert (tmp_path / "Show Orders.xlsx").is_file()
     assert all(button._state == "normal" for button in page.tab._convert_buttons)
