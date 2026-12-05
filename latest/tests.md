@@ -1,8 +1,8 @@
 # tests — CANCELLED
 
-- commit: `3bb3d07` on `main` — biglietti tab updated
-- run: https://github.com/bibo-crypto/Planning/actions/runs/47189857826
-- event: push   |   report written: 2026-12-04 18:52 UTC
+- commit: `59249b3` on `main` — test(create): isolate Elvy conversion inputs
+- run: https://github.com/bibo-crypto/Planning/actions/runs/47531440841
+- event: push   |   report written: 2026-12-05 15:06 UTC
 
 ## Jobs
 

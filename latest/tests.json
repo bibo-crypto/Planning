@@ -1,10 +1,10 @@
 {
   "workflow": "tests",
   "conclusion": "cancelled",
-  "sha": "3bb3d07",
+  "sha": "59249b3",
   "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/47189857826",
-  "written": "2026-12-04 18:52 UTC",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/47531440841",
+  "written": "2026-12-05 15:06 UTC",
   "jobs": [
     {
       "name": "pytest (3.14)",
