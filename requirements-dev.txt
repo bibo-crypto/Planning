@@ -3,4 +3,5 @@
 #   python -m pytest -q
 -r requirements.txt
 pytest>=8,<9
+pytest-timeout>=2.3,<3
 pyflakes>=3

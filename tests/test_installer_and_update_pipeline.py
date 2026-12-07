@@ -198,6 +198,10 @@ def test_updater_run_rolls_back_and_writes_failure_notice_on_health_failure(tmp_
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
     monkeypatch.setattr(updater_main, "launch_and_check", lambda exe, cwd, health, log: False)
+    # The production updater shows a Windows MessageBox on a failed health check.
+    # Tests must not open a modal dialog on the CI desktop: the notice and return
+    # code below are the behavior under test.
+    monkeypatch.setattr(updater_main, "show_message", lambda title, text: None)
 
     args = argparse.Namespace(
         zip=str(zip_path),
@@ -256,6 +260,9 @@ def test_packaged_launch_clears_external_python_environment(tmp_path, monkeypatc
         return FakeProcess()
     monkeypatch.setenv("PYTHONHOME", "C:/wrong-python")
     monkeypatch.setenv("PYTHONPATH", "C:/wrong-python-path")
+    # Exercise the direct Popen path; an Actions runner may itself be elevated,
+    # which otherwise selects the explorer.exe branch and has no env argument.
+    monkeypatch.setattr(updater_main, "is_elevated", lambda: False)
     monkeypatch.setattr(updater_main.subprocess, "Popen", fake_popen)
     assert not updater_main.launch_and_check(tmp_path / "Planning.exe", tmp_path, tmp_path / "health.ok", updater_main.logging.getLogger("test"))
     assert "PYTHONHOME" not in captured
