@@ -1,8 +1,8 @@
 # tests — SUCCESS
 
-- commit: `8b57936` on `ci-review-20261207-204211` — CI: make pytest reports resilient to interrupted runs
-- run: https://github.com/bibo-crypto/Planning/actions/runs/47920553916
-- event: pull_request   |   report written: 2026-12-07 21:20 UTC
+- commit: `16e3c74` on `v1.4.5` — fix(ci): make pytest runs and reports reliable
+- run: https://github.com/bibo-crypto/Planning/actions/runs/47924541836
+- event: push   |   report written: 2026-12-07 21:40 UTC
 
 ## Jobs
 
