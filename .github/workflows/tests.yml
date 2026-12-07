@@ -28,16 +28,20 @@ jobs:
         shell: bash
         run: |
           mkdir -p reports
+          : > "reports/pytest-py${{ matrix.python-version }}.log"
           set -o pipefail
-          python -m pytest -q -rfEs --tb=short --junitxml="reports/junit-py${{ matrix.python-version }}.xml" 2>&1 | tee "reports/pytest-py${{ matrix.python-version }}.log"
+          python -m pytest -q -rfEs --tb=short --durations=50 --durations-min=0.1 --timeout=300 --timeout-method=thread --junitxml="reports/junit-py${{ matrix.python-version }}.xml" 2>&1 | tee "reports/pytest-py${{ matrix.python-version }}.log"
       - name: Build Markdown report and job summary
         if: always()
         shell: bash
+        env:
+          CI_JOB_STATUS: ${{ job.status }}
         run: |
           python ci/write_pytest_report.py \
             --xml "reports/junit-py${{ matrix.python-version }}.xml" \
             --log "reports/pytest-py${{ matrix.python-version }}.log" \
-            --out "reports/pytest-py${{ matrix.python-version }}.md"
+            --out "reports/pytest-py${{ matrix.python-version }}.md" \
+            --job-status "$CI_JOB_STATUS"
           {
             echo "## tests / Python ${{ matrix.python-version }}"
             echo "Operating system: Windows"
@@ -49,5 +53,5 @@ jobs:
         with:
           name: test-reports-windows-py${{ matrix.python-version }}
           path: reports/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
