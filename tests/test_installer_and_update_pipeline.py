@@ -198,6 +198,10 @@ def test_updater_run_rolls_back_and_writes_failure_notice_on_health_failure(tmp_
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
     monkeypatch.setattr(updater_main, "launch_and_check", lambda exe, cwd, health, log: False)
+    # The production updater shows a Windows MessageBox on a failed health check.
+    # Tests must not open a modal dialog on the CI desktop: the notice and return
+    # code below are the behavior under test.
+    monkeypatch.setattr(updater_main, "show_message", lambda title, text: None)
 
     args = argparse.Namespace(
         zip=str(zip_path),
