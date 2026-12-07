@@ -1,15 +1,15 @@
 # tests — FAILURE
 
-- commit: `0a2ba59` on `ci-review-20261207-204211` — fix(ci): report interrupted pytest runs and timeouts
-- run: https://github.com/bibo-crypto/Planning/actions/runs/47915682683
-- event: push   |   report written: 2026-12-07 20:56 UTC
+- commit: `460f46c` on `ci-review-20261207-204211` — test(windows): isolate updater failure dialog
+- run: https://github.com/bibo-crypto/Planning/actions/runs/47917310790
+- event: push   |   report written: 2026-12-07 21:03 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | failure | Run pytest and write JUnit XML |
 | pytest (3.14) | failure | Run pytest and write JUnit XML |
+| pytest (3.12) | failure | Run pytest and write JUnit XML |
 
 ## pytest
 
