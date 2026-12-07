@@ -1,15 +1,15 @@
-# tests — FAILURE
+# tests — SUCCESS
 
-- commit: `460f46c` on `ci-review-20261207-204211` — test(windows): isolate updater failure dialog
-- run: https://github.com/bibo-crypto/Planning/actions/runs/47917310790
-- event: push   |   report written: 2026-12-07 21:03 UTC
+- commit: `8b57936` on `ci-review-20261207-204211` — test(windows): force direct updater launch path
+- run: https://github.com/bibo-crypto/Planning/actions/runs/47918544457
+- event: push   |   report written: 2026-12-07 21:09 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.14) | failure | Run pytest and write JUnit XML |
-| pytest (3.12) | failure | Run pytest and write JUnit XML |
+| pytest (3.14) | success | - |
+| pytest (3.12) | success | - |
 
 ## pytest
 
