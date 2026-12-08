@@ -410,3 +410,98 @@ def test_the_security_hint_never_asks_for_protection_to_be_turned_off_or_for_exc
     for hint in (um.SECURITY_EVENT_HINT, updater.SECURITY_EVENT_HINT):
         lowered = hint.lower()
         assert "do not turn the protection off" in lowered and "exclusion" not in lowered and "exception" not in lowered and "disable" not in lowered
+
+
+# ---- the start of the new version under an antivirus scan, and a rollback that must not meet a running Planning
+class _Proc:
+    def __init__(self, polls=None):
+        self.pid, self.returncode, self.events = 77, None, []
+        self._polls = list(polls or [])
+
+    def poll(self):
+        if self._polls:
+            self.returncode = self._polls.pop(0)
+        return self.returncode
+
+    def terminate(self):
+        self.events.append("terminate")
+
+    def wait(self, timeout=None):
+        self.events.append("wait")
+
+    def kill(self):
+        self.events.append("kill")
+
+
+def test_a_new_version_that_never_reports_is_stopped_and_awaited_before_the_rollback(tmp_path, monkeypatch):
+    monkeypatch.setattr(um, "is_elevated", lambda: False)
+    monkeypatch.setattr(um, "HEALTH_WAIT_SECONDS", 3)
+    monkeypatch.setattr(um.time, "sleep", lambda _s: None)
+    proc = _Proc()
+    monkeypatch.setattr(um.subprocess, "Popen", lambda *a, **k: proc)
+    assert um.launch_and_check(tmp_path / "Planning.exe", tmp_path, tmp_path / "ok", logging.getLogger("t")) is False
+    assert proc.events == ["terminate", "wait"]                       # it is gone before anything is restored
+
+
+def test_a_new_version_that_ignores_terminate_is_killed(tmp_path, monkeypatch):
+    monkeypatch.setattr(um, "is_elevated", lambda: False)
+    monkeypatch.setattr(um, "HEALTH_WAIT_SECONDS", 1)
+    monkeypatch.setattr(um.time, "sleep", lambda _s: None)
+
+    class Stubborn(_Proc):
+        def wait(self, timeout=None):
+            self.events.append("wait")
+            if "kill" not in self.events:
+                raise um.subprocess.TimeoutExpired("Planning.exe", timeout)
+
+    proc = Stubborn()
+    monkeypatch.setattr(um.subprocess, "Popen", lambda *a, **k: proc)
+    assert um.launch_and_check(tmp_path / "Planning.exe", tmp_path, tmp_path / "ok", logging.getLogger("t")) is False
+    assert proc.events == ["terminate", "wait", "kill", "wait"]
+
+
+def test_a_start_that_crashes_at_once_is_repeated_and_can_still_succeed(tmp_path, monkeypatch):
+    monkeypatch.setattr(um, "is_elevated", lambda: False)
+    monkeypatch.setattr(um.time, "sleep", lambda _s: None)
+    health = tmp_path / "ok"
+    started = []
+
+    def popen(*a, **k):
+        started.append(1)
+        if len(started) == 1:
+            return _Proc(polls=[1])                                   # the first start dies (e.g. files locked by a scan)
+        health.write_text("ok")                                       # the second one reaches its pages
+        return _Proc()
+
+    monkeypatch.setattr(um.subprocess, "Popen", popen)
+    assert um.launch_and_check(tmp_path / "Planning.exe", tmp_path, health, logging.getLogger("t")) is True
+    assert len(started) == 2
+
+
+def test_a_start_that_keeps_crashing_stops_after_the_attempts(tmp_path, monkeypatch):
+    monkeypatch.setattr(um, "is_elevated", lambda: False)
+    monkeypatch.setattr(um.time, "sleep", lambda _s: None)
+    started = []
+    monkeypatch.setattr(um.subprocess, "Popen", lambda *a, **k: started.append(1) or _Proc(polls=[1]))
+    assert um.launch_and_check(tmp_path / "Planning.exe", tmp_path, tmp_path / "ok", logging.getLogger("t")) is False
+    assert len(started) == um.START_ATTEMPTS
+
+
+def test_a_shell_started_planning_that_never_reports_is_ended_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(um, "is_elevated", lambda: True)
+    monkeypatch.setattr(um, "HEALTH_WAIT_SECONDS", 2)
+    monkeypatch.setattr(um.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(um.subprocess, "Popen", lambda *a, **k: None)
+    stopped = []
+    monkeypatch.setattr(um, "_stop_shell_started", lambda exe, log: stopped.append(exe.name))
+    assert um.launch_and_check(tmp_path / "Planning.exe", tmp_path, tmp_path / "ok", logging.getLogger("t")) is False
+    assert stopped == ["Planning.exe"]
+
+
+def test_the_updater_is_started_without_the_users_python_variables(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONHOME", "C:/Python312")
+    monkeypatch.setenv("PYTHONPATH", "C:/libs")
+    seen = {}
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda args, **kw: seen.update(kw))
+    updater._start_updater(tmp_path / "PlanningUpdater.exe", [], elevated=False)
+    assert "PYTHONHOME" not in seen["env"] and "PYTHONPATH" not in seen["env"] and seen["env"]["PYTHONNOUSERSITE"] == "1"

@@ -27,6 +27,9 @@ import time
 import zipfile
 
 
+HEALTH_WAIT_SECONDS = 180          # the first start of a new version is slow while the antivirus scans its files
+START_ATTEMPTS = 3                 # a start that crashes at once (e.g. a file still locked by the antivirus scan) is tried again
+START_RETRY_DELAY = 5.0
 HEALTH_REQUEST_NAME = "update_health_request.txt"      # Planning reads it at start-up when it was not started by this process directly
 SECURITY_EVENT_HINT = (
     "To see what stopped it, open Windows Security > Virus & threat protection > Protection history (or the protection history / "
@@ -298,15 +301,46 @@ def is_elevated() -> bool:
         return False
 
 
-def launch_and_check(exe: Path, working_dir: Path, health_file: Path, logger: logging.Logger) -> bool:
-    """Start Planning and wait for its health marker.  An elevated updater starts it THROUGH THE SHELL so that it runs as the normal user."""
-    health_file.unlink(missing_ok=True)
-    request = local_data_dir() / HEALTH_REQUEST_NAME
+def _stop_process(process, logger: logging.Logger, timeout: float = 15.0) -> None:
+    """End a Planning that was started by this updater and WAIT until it is gone: its files are locked while it runs, so a rollback
+    started earlier could not replace them (an incomplete rollback, and two versions open at the same time)."""
     try:
-        request.parent.mkdir(parents=True, exist_ok=True)
-        request.write_text(str(health_file), encoding="utf-8")
-    except OSError as exc:
-        logger.warning("Could not write the health request %s: %s", request, os_error_text(exc))
+        process.terminate()
+    except OSError:
+        pass
+    wait = getattr(process, "wait", None)
+    if wait is None:
+        return
+    try:
+        wait(timeout=timeout)
+    except Exception:  # noqa: BLE001 -- subprocess.TimeoutExpired: it did not end, force it
+        logger.warning("Planning (PID %s) did not end after terminate; killing it", getattr(process, "pid", "?"))
+        try:
+            process.kill()
+            wait(timeout=timeout)
+        except Exception:  # noqa: BLE001
+            logger.error("Planning (PID %s) could not be stopped", getattr(process, "pid", "?"))
+
+
+def _stop_shell_started(exe: Path, logger: logging.Logger) -> None:
+    """The shell started Planning (no process handle): end the Planning.exe of this install folder through Windows' own taskkill."""
+    if os.name != "nt":
+        return
+    try:
+        result = subprocess.run(["taskkill", "/F", "/T", "/IM", exe.name], capture_output=True, text=True, timeout=30,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        logger.info("taskkill %s -> code %s %s", exe.name, result.returncode, (result.stdout or result.stderr).strip())
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.error("Could not end %s: %s", exe.name, os_error_text(exc))
+    time.sleep(2)                                                                    # let the OS release the file locks
+
+
+def launch_and_check(exe: Path, working_dir: Path, health_file: Path, logger: logging.Logger) -> bool:
+    """Start Planning and wait for its health marker.  An elevated updater starts it THROUGH THE SHELL so that it runs as the normal user.
+
+    A start that crashes at once is repeated (START_ATTEMPTS): while the antivirus scans the newly written files the first start can fail.
+    Whenever this returns False, the Planning it started has been stopped, so a rollback can replace its files."""
+    request = local_data_dir() / HEALTH_REQUEST_NAME
     environment = os.environ.copy()
     # A user's system Python variables can point the embedded interpreter at a
     # different stdlib and produce "Failed to import encodings module".
@@ -315,32 +349,44 @@ def launch_and_check(exe: Path, working_dir: Path, health_file: Path, logger: lo
         environment.pop(name, None)
     environment["PYTHONNOUSERSITE"] = "1"
     environment["PLANNING_UPDATE_HEALTH_FILE"] = str(health_file)
-    process = None
     try:
-        if is_elevated():
-            subprocess.Popen(["explorer.exe", str(exe)], cwd=working_dir, close_fds=True)
-            logger.info("Started %s through the shell (normal user rights); waiting for health marker %s", exe, health_file)
-        else:
-            process = subprocess.Popen([str(exe)], cwd=working_dir, env=environment, close_fds=True)
-            logger.info("Started %s as PID %s; waiting for health marker %s", exe, process.pid, health_file)
-    except OSError as exc:
-        logger.error("Could not start %s: %s", exe, os_error_text(exc))
-        request.unlink(missing_ok=True)
-        return False
-    try:
-        for _ in range(60):
-            if health_file.is_file():
-                return True
-            if process is not None and process.poll() is not None:
-                logger.error("Planning exited before the health check, code %s", process.returncode)
-                return False
-            time.sleep(1)
-        logger.error("Planning did not create the startup health marker")
-        if process is not None:
+        for attempt in range(START_ATTEMPTS):
+            health_file.unlink(missing_ok=True)
             try:
-                process.terminate()
-            except OSError:
-                pass
+                request.parent.mkdir(parents=True, exist_ok=True)
+                request.write_text(str(health_file), encoding="utf-8")
+            except OSError as exc:
+                logger.warning("Could not write the health request %s: %s", request, os_error_text(exc))
+            process = None
+            try:
+                if is_elevated():
+                    subprocess.Popen(["explorer.exe", str(exe)], cwd=working_dir, close_fds=True)
+                    logger.info("Started %s through the shell (normal user rights); waiting for health marker %s", exe, health_file)
+                else:
+                    process = subprocess.Popen([str(exe)], cwd=working_dir, env=environment, close_fds=True)
+                    logger.info("Started %s as PID %s; waiting for health marker %s", exe, process.pid, health_file)
+            except OSError as exc:
+                logger.error("Could not start %s: %s", exe, os_error_text(exc))
+                return False
+            crashed = False
+            for _ in range(HEALTH_WAIT_SECONDS):
+                if health_file.is_file():
+                    return True
+                if process is not None and process.poll() is not None:
+                    logger.error("Planning exited before the health check, code %s (start %s of %s)", process.returncode, attempt + 1, START_ATTEMPTS)
+                    crashed = process.returncode not in (0, None)
+                    break
+                time.sleep(1)
+            else:
+                logger.error("Planning did not create the startup health marker within %s s", HEALTH_WAIT_SECONDS)
+                if process is not None:
+                    _stop_process(process, logger)
+                else:
+                    _stop_shell_started(exe, logger)
+                return False
+            if not crashed or attempt == START_ATTEMPTS - 1:
+                return False
+            time.sleep(START_RETRY_DELAY)
         return False
     finally:
         request.unlink(missing_ok=True)

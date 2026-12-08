@@ -124,7 +124,7 @@ def _needs_elevation(install_dir: Path) -> bool:
 
 @dataclass(frozen=True)
 class UpdateLaunch:
-    started_marker: Path; stage_root: Path; updater_path: Path; elevated: bool; timeout: float = 25.0; cancel_marker: Path | None = None
+    started_marker: Path; stage_root: Path; updater_path: Path; elevated: bool; timeout: float = 60.0; cancel_marker: Path | None = None
     @property
     def script_path(self) -> Path:
         """Compatibility name used by older diagnostics; this is now an EXE path."""
@@ -161,7 +161,11 @@ def describe_start_failure(operation: str, path: Path, error: BaseException | st
 def _start_updater(path: Path, args: list[str], elevated: bool) -> None:
     if not elevated:
         try:
-            subprocess.Popen([str(path), *args], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True)
+            # The updater is a PyInstaller EXE: Python variables of the user's own Python must not reach its interpreter
+            # ("Failed to import encodings module").
+            environment = {k: v for k, v in os.environ.items() if k not in ("PYTHONHOME", "PYTHONPATH", "PYTHONPLATLIBDIR")}
+            environment["PYTHONNOUSERSITE"] = "1"
+            subprocess.Popen([str(path), *args], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True, env=environment)
         except OSError as exc:
             _app_logger.error("Update: could not start %s: %r (winerror %s)", path, exc, getattr(exc, "winerror", None))
             raise RuntimeError(describe_start_failure("Starting the updater", path, exc)) from exc
