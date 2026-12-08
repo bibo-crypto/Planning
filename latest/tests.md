@@ -1,15 +1,15 @@
-# tests — SUCCESS
+# tests — FAILURE
 
-- commit: `16e3c74` on `v1.4.6` — fix(ci): make pytest runs and reports reliable
-- run: https://github.com/bibo-crypto/Planning/actions/runs/48129972372
-- event: push   |   report written: 2026-12-08 18:30 UTC
+- commit: `680138a` on `main` — chore(release): bump version to 1.3.11
+- run: https://github.com/bibo-crypto/Planning/actions/runs/48131185070
+- event: push   |   report written: 2026-12-08 18:36 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | success | - |
-| pytest (3.14) | success | - |
+| pytest (3.12) | failure | Run pytest and write JUnit XML |
+| pytest (3.14) | failure | Run pytest and write JUnit XML |
 
 ## pytest
 
