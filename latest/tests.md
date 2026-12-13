@@ -1,15 +1,15 @@
 # tests — FAILURE
 
-- commit: `680138a` on `main` — chore(release): bump version to 1.3.11
-- run: https://github.com/bibo-crypto/Planning/actions/runs/48131185070
-- event: push   |   report written: 2026-12-08 18:36 UTC
+- commit: `574d15d` on `claude-data-analysis` — Add data analysis module and production checks
+- run: https://github.com/bibo-crypto/Planning/actions/runs/49151876583
+- event: push   |   report written: 2026-12-13 19:19 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | failure | Run pytest and write JUnit XML |
 | pytest (3.14) | failure | Run pytest and write JUnit XML |
+| pytest (3.12) | failure | Run pytest and write JUnit XML |
 
 ## pytest
 
