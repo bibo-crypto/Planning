@@ -130,7 +130,7 @@ def test_the_page_code_has_no_finished_machine_state_left():
 # ------------------------------------------------------------------ speed
 def test_thousands_of_old_blocks_do_not_slow_the_build():
     count = 5000
-    codes = ("3300", "3301", "3302", "3303", "3304", "3306", "3307", "3308", "3309", "3310")
+    codes = ("3305", "3301", "3302", "3303", "3304", "3306", "3307", "3308", "3309", "3310")
     starts = [NOW - timedelta(days=30 + index % 300, hours=12) for index in range(count)]
     cop = pd.DataFrame({"bagno": [str(1000 + index) for index in range(count)],
                         "machine": [codes[index % 10] for index in range(count)],
@@ -231,7 +231,7 @@ def test_an_open_machine_window_drops_a_colour_when_its_dyeing_ends(root, monkey
 
 def test_the_machine_card_shows_zero_colours_when_all_are_dyed(root):
     cop = _utc_cop([("100", "3309", -pd.Timedelta(days=2), -pd.Timedelta(days=1)),
-                    ("200", "3300", -pd.Timedelta(hours=1), pd.Timedelta(hours=11))])
+                    ("200", "3305", -pd.Timedelta(hours=1), pd.Timedelta(hours=11))])
     sit = _sit(["100", "200"])
 
     class Page(ttk.Frame):

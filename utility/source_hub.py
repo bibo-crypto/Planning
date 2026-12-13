@@ -181,6 +181,16 @@ def file_label(key: str) -> str:
     return os.path.basename(path) if path else ""
 
 
+def upload_info(key: str) -> dict:
+    """Last upload record of a source (file_name, file_path, uploaded_at, row_count, status, message); {} when there is none."""
+    try:
+        from utility import situazione_db as db
+        return dict(db.get_upload(_UPLOAD_NAME.get(key, key)) or {})
+    except Exception:  # noqa: BLE001
+        logger.debug("Upload record could not be read", exc_info=True)
+        return {}
+
+
 def stamp(key: str) -> str:
     """Changes whenever the source is (re)loaded -- used to tell when an upload has finished."""
     try:

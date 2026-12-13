@@ -98,6 +98,12 @@ code: `main.spec`, `build.bat`, `installer.iss`, `requirements.txt`,
 standalone smoke-test scripts `test_startup.py` / `test_update.py` (these
 are manual scripts, not part of the `tests/` pytest package).
 
+**Running the tests.** Run `pytest tests` in one process (that is what the project does on Windows). If you run them in parallel
+on Linux (`pytest -n 4` under `xvfb-run`), give every worker its own virtual display: workers that share one X display
+make Tk crash with a segmentation fault inside `focus_force()` now and then (seen in `tests/test_machine_timeline_retention.py`:
+the GUI tests that start the whole app). The same tests passed 378 of 378 runs in one process and 336 of 336 runs with a
+display per process.
+
 ### Import rule
 New code imports from these packages directly — `from calculate.situazione
 import ...`, `from utility.utils import ...`, etc. There are no more
@@ -124,6 +130,8 @@ Pure(ish) computation, no Tkinter: `calculate/situazione.py` (Copertura,
 machine-queue scheduling, `compute_situation`), `calculate/magazino.py`,
 `calculate/prezzi.py`, `calculate/lotti.py`. These take dataframes/paths in,
 return dataframes/values out — safe to unit-test without a display.
+
+`calculate/analysis/` is the read-only engine behind the **Data Analysis** page (see below).
 
 ## Loaders / parsers (`parsers/`)
 Read a specific file shape into a dataframe or a list of dataclass rows:
@@ -366,4 +374,38 @@ Uploaded/normalized source data is persisted as SQLite snapshots. On restart, th
 | `tools/verify_windows.ps1` | one-command verification on a Windows machine: tests, build, package check, EXE smoke, logs in one folder |
 
 Rules enforced by tests: no new silent `except Exception` (`tests/test_exception_policy.py`); worker threads never touch Tk (`tests/test_thread_safety_rules.py`).
+
+## Data Analysis page (`calculate/analysis/` + `gui/tabs/data_analysis_tab.py`)
+
+A page that audits the source files and the program's own state and lists what is wrong, with evidence and what to do.
+**It only reads**: it never writes to the SQLite database, the notifications, the settings or the source files
+(`tests/test_data_analysis_checks.py::test_the_analysis_never_changes_the_files_it_reads`,
+`tests/test_data_analysis_inputs.py`).
+
+| Module | Responsibility |
+|---|---|
+| `calculate/analysis/findings.py` | `Finding` (one problem: id, severity, title, what it means, evidence rows, what to do, page), `AnalysisReport` |
+| `calculate/analysis/readers.py` | reads a source workbook with every row kept; the header row is found by its **content**, never by position; nothing is kept between runs |
+| `calculate/analysis/checks_files.py` | per-file quality checks (shifted cells, duplicate rows, impossible dates, conflicting prices, ...) |
+| `calculate/analysis/checks_cross.py` | checks between two files (Partita in PRODUZIONE missing from DFM, ...) |
+| `calculate/analysis/checks_state.py` | the program's own state: unloaded or stale sources, a file newer than its upload, failed uploads, Situazione behind Uscita, alerts that keep recurring |
+| `calculate/analysis/layout_repair.py` | puts the cells of a PRODUZIONE row back under their headers (two kinds of shifted row, told apart by content; a repair is accepted only when `Time Diff.` = `Actual time` − `Theoric Time` holds afterwards) and fills the dyeing day (last column) from `End` |
+| `calculate/analysis/produzione_fix.py` | writes a corrected copy of a PRODUZIONE file plus a change log; edits only the cells of the changed rows in the sheet XML and copies every other part of the .xlsx unchanged (openpyxl would re-save numbers with 16 digits). CLI: `tools/fix_produzione.py` |
+| `calculate/analysis/insights.py` | production figures from PRODUZIONE per machine, month and customer (rows are realigned first, so the raw and the fixed file give the same figures; real time = Actual − Theoretical, with an empty Actual rebuilt as Theoric + Time Diff.; customers are the Cliente name before the first "-" (MED-ETON → MED); a re-dye = Ordine starting with L, Codice ending in RI/AR/AY, a Ritintura/Ritinto process or a Rilavorazione flag; a Codice ending in T.C is a blind bath and is left out) |
+| `calculate/analysis/checks_insights.py` | decision rules over those figures (theoretical time far off, alarms, water per kg, re-dye by customer / machine / month); each finding carries the numbers it rests on |
+| `calculate/analysis/checks_program.py` | checks across the program's pages, on what the program stored: Situazione compared with a fresh `compute_situation` on the stored source snapshots (what a Refresh would change), open orders vs Uscita / Wincoint (shipped but still open, gone from Wincoint, late), alerts that share one article, orders waiting for yarn ('Filato') ranked by what they hold up (ELVY orders are not judged on Consegna, as the program does) |
+| `calculate/analysis/extract.py` | "Extract this problem to Excel": a `Problem` sheet (what, where, what to do) and an `Items` sheet with every affected row and a `Suggested fix` column. A check hands over all its rows in `Finding.items` (`Examples.of(lines, items)`: the page shows the first lines, the extract writes every item); a finding that gives only lines gets one item per line |
+| `calculate/analysis/inputs.py` | gathers the program state (upload log, stored paths, Situazione rows, the stored source snapshots, open orders, notifications) once per run; each read is isolated |
+| `calculate/analysis/engine.py` | `run_analysis`: runs every check; a check that raises is recorded (`report.failures`) and shown as a finding, so "no findings" never hides a part that did not run |
+| `calculate/analysis/settings.py` | every threshold in one place |
+| `gui/tabs/data_analysis_tab.py` | display only: two pages (Findings and decisions / Production figures), worker thread + `post_to_ui`, severity filter, search, detail, "Go to page", Excel export (findings + machine/month/customer sheets) |
+
+- The page is a lazy page (built on first visit, like Master Data); the analysis starts only when the person presses
+  **Run analysis** (reading DFM alone takes about 5 s).
+- To add a check: write a function `(table, settings) -> list[Finding]` in `checks_files.py` (or `checks_cross.py` /
+  `checks_state.py`), register it in `PER_SOURCE_CHECKS` / `CROSS_CHECKS` / `STATE_CHECKS`, and add a test that plants the
+  problem **and** one that shows clean data gives no finding.
+- Decision thresholds (`min_runs`, `theoretical_gap_pct`, `alarms_factor`, ...) are in `AnalysisSettings`; a rule needs `min_runs` runs before it judges a machine or customer.
+- **No fixed paths.** Nothing in the analysis names a folder or a drive: the program's database and the orders database are found by the program's own data-folder logic, and each source file is read from the path the program stored when the file was uploaded (`source_hub.stored_path`). Moved to another computer, the database is read as it is; the checks on the Excel files themselves and the Production figures need the files again, and the page says so ("source files no longer on disk"; "No production figures ... upload it again on this computer").
+- `utility/source_hub.upload_info(key)` is the public read of a source's last upload record (used by `inputs.py`).
 

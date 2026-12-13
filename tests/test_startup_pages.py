@@ -152,3 +152,13 @@ def test_start_shows_no_update_message_when_there_is_no_note(start_app, monkeypa
 
     assert errors == [], errors[0][2] if errors else ""
     assert warnings == []
+
+
+def test_data_analysis_page_is_registered_builds_lazily_and_can_be_opened_by_name(start_app):
+    app, errors, shown = start_app()
+    assert errors == [] and shown == []
+    assert getattr(app, "_data_analysis_tab", None) is None, "the page must not be built at startup"
+    assert app._open_page_by_name("Data Analysis") is True
+    app.update()
+    assert errors == [], errors[0][2] if errors else ""
+    assert app._data_analysis_tab.winfo_exists()
