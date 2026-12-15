@@ -39,6 +39,9 @@ class ProductionInsights:
     machines: pd.DataFrame = field(default_factory=pd.DataFrame)
     months: pd.DataFrame = field(default_factory=pd.DataFrame)
     customers: pd.DataFrame = field(default_factory=pd.DataFrame)
+    customer_monthly: pd.DataFrame = field(default_factory=pd.DataFrame)
+    machine_monthly: pd.DataFrame = field(default_factory=pd.DataFrame)
+    customers_all: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _numeric(table: RawTable, frame: pd.DataFrame, name: str) -> pd.Series | None:
@@ -47,10 +50,47 @@ def _numeric(table: RawTable, frame: pd.DataFrame, name: str) -> pd.Series | Non
 
 
 def customer_group(name: str) -> str:
-    """The customer a Cliente belongs to: the name before the first "-" (``MED-ETON AB`` -> ``MED``,
-    ``EL KAMAL-(LETTER 78)`` -> ``EL KAMAL``).  A name with nothing before the "-" is kept whole."""
+    """Map a production Cliente label to one stable customer name.
+
+    Known customer labels may contain an extra prefix/suffix, spelling
+    separators, parentheses, or project codes.  Known names therefore win
+    over the generic "text before the first dash" rule.
+    """
     text = str(name).strip()
+    if not text:
+        return text
+
+    canonical = {
+        "ELVY": "ELVY",
+        "SHARABATI": "SHARABATI",
+        "EL KAMAL": "EL KAMAL",
+        "MED": "MED",
+        "ICA": "ICA",
+        "ENVA": "ENVA",
+        "NAGA": "NAGA",
+        "NAGATEX": "NAGA",
+        "ALBINI": "MED",
+    }
+    compact = " ".join(text.upper().replace("_", " ").replace("/", " ").replace("-", " ")
+                      .replace("(", " ").replace(")", " ").split())
+
+    # AL-KAMAL / AL KAMAL / ELKAMAL are common spellings of EL KAMAL.
+    if "KAMAL" in compact:
+        return "EL KAMAL"
+
+    compact_tokens = set(compact.split())
+    for canonical_name in ("SHARABATI", "ELVY", "ENVA", "NAGATEX", "NAGA", "ICA", "MED", "ALBINI"):
+        if canonical_name in compact_tokens:
+            return canonical[canonical_name]
+
     head = text.split("-", 1)[0].strip()
+    if not head:
+        return text
+
+    # Parenthesized/project suffixes on an unknown customer belong to the
+    # same generic customer label; keep the existing dash behavior for
+    # backward compatibility.
+    head = head.split("(", 1)[0].strip()
     return head if head else text
 
 
@@ -179,11 +219,41 @@ def build_production_insights(table: RawTable, settings: AnalysisSettings) -> Pr
         months.index = months.index.astype(str)
         result.months = months.sort_index()
 
+        # Month-specific views deliberately keep the full Period x entity
+        # universe.  The UI uses these frames and fills absent combinations
+        # with zero, without changing the production calculations above.
+        by_month_machine = data.groupby([month, "machine"], dropna=False)
+        result.machine_monthly = pd.DataFrame({
+            "runs": by_month_machine.size(),
+            "kg": by_month_machine["kg"].sum(),
+            "redye_share": by_month_machine["redye"].mean(),
+            "median_over_min": by_month_machine["over"].median(),
+            "median_theo_min": by_month_machine["theo"].median(),
+        })
+        result.machine_monthly["over_pct"] = (
+            result.machine_monthly["median_over_min"] / result.machine_monthly["median_theo_min"] * 100
+        )
+        result.machine_monthly.index = pd.MultiIndex.from_tuples(
+            [(str(month), entity) for month, entity in result.machine_monthly.index],
+            names=("month", "machine"),
+        )
+
     named = data[data["customer"] != ""]
     if not named.empty:
         by_customer = named.groupby("customer")
         customers = pd.DataFrame({"runs": by_customer.size(), "kg": by_customer["kg"].sum(),
                                   "redye_share": by_customer["redye"].mean()})
+        result.customers_all = customers.sort_index()
         result.customers = customers[customers["runs"] >= settings.min_runs].sort_values(
             ["redye_share", "runs"], ascending=False)
+        by_month_customer = named.groupby([named["start"].dt.to_period("M"), "customer"], dropna=False)
+        result.customer_monthly = pd.DataFrame({
+            "runs": by_month_customer.size(),
+            "kg": by_month_customer["kg"].sum(),
+            "redye_share": by_month_customer["redye"].mean(),
+        })
+        result.customer_monthly.index = pd.MultiIndex.from_tuples(
+            [(str(month), entity) for month, entity in result.customer_monthly.index],
+            names=("month", "customer"),
+        )
     return result

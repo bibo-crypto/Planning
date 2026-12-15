@@ -12,6 +12,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
+import pandas as pd
+
 from calculate.analysis.engine import run_analysis
 from calculate.analysis.extract import safe_file_name, write_finding_workbook
 from calculate.analysis.findings import AnalysisReport, Finding, Severity
@@ -132,27 +134,66 @@ class DataAnalysisTab(ttk.Frame):
                          ("redye", "Re-dye", 70, "e"))
 
     def _build_production_page(self) -> None:
+        style = ttk.Style(self)
+        style.configure("Analysis.Treeview", background="#f8fafc", fieldbackground="#f8fafc",
+                        foreground="#243447", rowheight=27, font=("Segoe UI", 9))
+        style.configure("Analysis.Treeview.Heading", background="#16324f", foreground="#ffffff",
+                        font=("Segoe UI", 9, "bold"), padding=(7, 6))
+        style.map("Analysis.Treeview", background=[("selected", "#2563eb")],
+                  foreground=[("selected", "#ffffff")])
         page = ttk.Frame(self.pages)
         self.pages.add(page, text="Production")
         self.production_note = tk.StringVar(value="Run the analysis to see the production figures.")
-        ttk.Label(page, textvariable=self.production_note, wraplength=1000, justify="left").pack(
-            side="top", fill="x", padx=6, pady=(6, 4))
-        self.machine_tree = self._table(page, self._MACHINE_COLUMNS, height=11)
-        lower = ttk.Frame(page)
-        lower.pack(side="top", fill="both", expand=True, pady=(6, 0))
-        left, right = ttk.Frame(lower), ttk.Frame(lower)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 4))
-        right.pack(side="left", fill="both", expand=True, padx=(4, 0))
-        ttk.Label(left, text="By month (a month with few runs is a partial month)").pack(anchor="w")
-        self.month_tree = self._table(left, self._MONTH_COLUMNS, height=8)
-        ttk.Label(right, text="Customers by re-dye share (30+ runs; the name before the first '-')").pack(anchor="w")
-        self.customer_tree = self._table(right, self._CUSTOMER_COLUMNS, height=8)
+        page.columnconfigure(0, weight=1)
+        page.rowconfigure(1, weight=1)
+        note = ttk.Label(page, textvariable=self.production_note, wraplength=1100, justify="left")
+        note.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 6))
+
+        panes = ttk.PanedWindow(page, orient="vertical")
+        panes.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
+        month_panel = ttk.LabelFrame(panes, text="By Month - primary production view", padding=8)
+        self.month_tree = self._table(month_panel, self._MONTH_COLUMNS, height=10)
+        panes.add(month_panel, weight=3)
+        self.month_tree.bind("<<TreeviewSelect>>", lambda _event: self._apply_selected_production_month())
+
+        lower = ttk.Frame(panes)
+        lower.columnconfigure(0, weight=1)
+        lower.columnconfigure(1, weight=1)
+        lower.rowconfigure(0, weight=1)
+        left = ttk.LabelFrame(lower, text="By Customer - selected month", padding=8)
+        right = ttk.LabelFrame(lower, text="By Machine - selected month", padding=8)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+        right.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+        _CUSTOMER_MONTH_COLUMNS = (("customer", "Customer", 220, "w"), ("runs", "Runs", 70, "e"),
+                                   ("kg", "Kg", 100, "e"), ("redye", "Re-dye", 80, "e"))
+        self.customer_tree = self._table(left, _CUSTOMER_MONTH_COLUMNS, height=7)
+        _MACHINE_MONTH_COLUMNS = (("machine", "Machine", 90, "w"), ("runs", "Runs", 55, "e"),
+                                   ("kg", "Kg", 80, "e"), ("over", "Median time difference (min)", 180, "e"),
+                                   ("pct", "vs theoretical", 105, "e"), ("redye", "Re-dye", 75, "e"))
+        self.machine_tree = self._table(right, _MACHINE_MONTH_COLUMNS, height=7)
+        panes.add(lower, weight=2)
+        self._production_month = ""
+        self._production_insights = None
+
+        for tree, ctype in (
+            (self.month_tree, {"month": "date", "runs": "number", "kg": "number",
+                               "redye": "number", "alarms": "number", "over": "number"}),
+            (self.customer_tree, {"customer": "text", "runs": "number", "kg": "number", "redye": "number"}),
+            (self.machine_tree, {"machine": "text", "runs": "number", "kg": "number", "over": "number",
+                                 "pct": "number", "redye": "number"}),
+        ):
+            self._make_tree_sortable(tree, ctype)
+            for index, item in enumerate(tree.get_children()):
+                tree.item(item, tags=("evenrow" if index % 2 == 0 else "oddrow",))
+            tree.tag_configure("evenrow", background="#ffffff")
+            tree.tag_configure("oddrow", background="#eef4fb")
 
     @staticmethod
     def _table(parent, columns, height: int) -> ttk.Treeview:
         frame = ttk.Frame(parent)
         frame.pack(side="top", fill="both", expand=True)
-        tree = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings", height=height, selectmode="browse")
+        tree = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings", height=height,
+                            selectmode="browse", style="Analysis.Treeview")
         for key, text, width, anchor in columns:
             tree.heading(key, text=text)
             tree.column(key, width=width, anchor=anchor, stretch=False)
@@ -161,6 +202,39 @@ class DataAnalysisTab(ttk.Frame):
         tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
         return tree
+
+    def _make_tree_sortable(self, tree: ttk.Treeview, types: dict[str, str]) -> None:
+        sort_state = {}
+        tree._production_sort_methods = {}
+
+        def sort_by(column):
+            ascending = sort_state.get(column, True)
+            children = list(tree.get_children(""))
+            ctype = types.get(column, "text")
+
+            def value(item):
+                text = str(tree.set(item, column)).strip()
+                if ctype == "number":
+                    cleaned = text.replace(",", "").replace("%", "").replace("+", "")
+                    try:
+                        return float(cleaned)
+                    except ValueError:
+                        return 0.0
+                if ctype == "date":
+                    parsed = pd.to_datetime(text, errors="coerce")
+                    return parsed.value if not pd.isna(parsed) else 0
+                return text.casefold()
+
+            children.sort(key=value, reverse=not ascending)
+            for position, item in enumerate(children):
+                tree.move(item, "", position)
+                tree.item(item, tags=("evenrow" if position % 2 == 0 else "oddrow",))
+            sort_state[column] = not ascending
+
+        for column in tree["columns"]:
+            heading = tree.heading(column)["text"]
+            tree.heading(column, text=heading, command=lambda c=column: sort_by(c))
+            tree._production_sort_methods[column] = sort_by
 
     @staticmethod
     def _num(value, spec: str) -> str:
@@ -172,6 +246,8 @@ class DataAnalysisTab(ttk.Frame):
     def _fill_production(self, insights) -> None:
         for tree in (self.machine_tree, self.month_tree, self.customer_tree):
             tree.delete(*tree.get_children())
+        self._production_insights = insights
+        self._production_month = ""
         if insights is None:
             self.production_note.set("No production figures: the PRODUZIONE file was not found at the path stored when it was uploaded "
                                      "(for example after moving to another computer) or could not be read. Upload it again on this "
@@ -196,16 +272,71 @@ class DataAnalysisTab(ttk.Frame):
                          + (f". {insights.runs_blind_bath} blind baths (T.C) are not counted." if insights.runs_blind_bath else "."))
         notes.append("Negative time = faster than theoretical.")
         self.production_note.set(" ".join(notes))
-        for name, row in insights.machines.iterrows():
-            self.machine_tree.insert("", "end", values=(
-                name, f"{int(row.runs):,}", num(row.kg, ",.0f"), num(row.avg_kg, ".0f"), num(row.median_over_min, "+.0f"),
-                num(row.over_pct, "+.0f") + ("%" if row.over_pct == row.over_pct else ""), num(row.alarms_per_run, ".1f"),
-                num(row.manual_per_run, ".1f"), num(row.redye_share, ".1%"), num(row.water_per_kg, ".0f")))
         for month, row in insights.months.iterrows():
             self.month_tree.insert("", "end", values=(month, f"{int(row.runs):,}", num(row.kg, ",.0f"), num(row.redye_share, ".1%"),
                                                      num(row.alarms_per_run, ".1f"), num(row.median_over_min, "+.0f")))
-        for name, row in insights.customers.iterrows():
-            self.customer_tree.insert("", "end", values=(name, f"{int(row.runs):,}", num(row.kg, ",.0f"), num(row.redye_share, ".1%")))
+        for index, item in enumerate(self.month_tree.get_children()):
+            self.month_tree.item(item, tags=("evenrow" if index % 2 == 0 else "oddrow",))
+        if self.month_tree.get_children():
+            first = self.month_tree.get_children()[0]
+            self.month_tree.selection_set(first)
+            self.month_tree.focus(first)
+            self._production_month = str(self.month_tree.set(first, "month"))
+            self._apply_selected_production_month()
+
+    def _apply_selected_production_month(self) -> None:
+        insights = getattr(self, "_production_insights", None)
+        if insights is None:
+            return
+        selected = self.month_tree.selection()
+        if not selected:
+            return
+        month = str(self.month_tree.set(selected[0], "month"))
+        self._production_month = month
+        self.customer_tree.delete(*self.customer_tree.get_children())
+        self.machine_tree.delete(*self.machine_tree.get_children())
+
+        monthly_customers = getattr(insights, "customer_monthly", pd.DataFrame())
+        customer_names = list(getattr(insights, "customers_all", pd.DataFrame()).index)
+        if not customer_names:
+            customer_names = list(getattr(insights, "customers", pd.DataFrame()).index)
+        for name in customer_names:
+            row = None
+            if not monthly_customers.empty:
+                try:
+                    row = monthly_customers.loc[(month, name)]
+                except (KeyError, IndexError):
+                    pass
+            runs = int(row["runs"]) if row is not None and pd.notna(row["runs"]) else 0
+            if runs == 0:
+                continue
+            kg = float(row["kg"]) if row is not None and pd.notna(row["kg"]) else 0.0
+            redye = float(row["redye_share"]) if row is not None and pd.notna(row["redye_share"]) else 0.0
+            item = self.customer_tree.insert("", "end", values=(name, f"{runs:,}", self._num(kg, ",.0f"), self._num(redye, ".1%")))
+            self.customer_tree.item(item, tags=("evenrow",))
+        monthly_machines = getattr(insights, "machine_monthly", pd.DataFrame())
+        machine_names = list(insights.machines.index)
+        for name in machine_names:
+            row = None
+            if not monthly_machines.empty:
+                try:
+                    row = monthly_machines.loc[(month, name)]
+                except (KeyError, IndexError):
+                    pass
+            runs = int(row["runs"]) if row is not None and pd.notna(row["runs"]) else 0
+            kg = float(row["kg"]) if row is not None and pd.notna(row["kg"]) else 0.0
+            redye = float(row["redye_share"]) if row is not None and pd.notna(row["redye_share"]) else 0.0
+            median_over = row.get("median_over_min") if row is not None else None
+            over_pct = row.get("over_pct") if row is not None else None
+            item = self.machine_tree.insert("", "end", values=(
+                name, f"{runs:,}", self._num(kg, ",.0f"), self._num(median_over, "+.0f"),
+                self._num(over_pct, "+.0f") + ("%" if pd.notna(over_pct) else ""),
+                self._num(redye, ".1%"),
+            ))
+            self.machine_tree.item(item, tags=("evenrow",))
+        for tree in (self.customer_tree, self.machine_tree):
+            for index, item in enumerate(tree.get_children()):
+                tree.item(item, tags=("evenrow" if index % 2 == 0 else "oddrow",))
 
     # ------------------------------------------------------------------ running
     def start(self) -> None:
@@ -393,10 +524,6 @@ class DataAnalysisTab(ttk.Frame):
                   "What it means": 70, "What to do": 50, "Evidence": 60, "Page": 14}
         for index, name in enumerate(frame.columns, start=1):
             sheet.column_dimensions[sheet.cell(row=1, column=index).column_letter].width = widths.get(name, 14)
-        for row in sheet.iter_rows(min_row=2):
-            for cell in row:
-                cell.alignment = Alignment(wrap_text=True, vertical="top")
-        sheet.freeze_panes = "A2"
         insights = getattr(report, "insights", None)
         if insights is not None:
             for title, table, label in (("Machines", insights.machines, "Machine"), ("Months", insights.months, "Month"),
@@ -407,8 +534,33 @@ class DataAnalysisTab(ttk.Frame):
                 extra.append([label] + [str(c) for c in table.columns])
                 for name, row in table.iterrows():
                     extra.append([str(name)] + [None if v != v else float(v) for v in row.tolist()])
-                for cell in extra[1]:
-                    cell.font = Font(bold=True, color="FFFFFF")
-                    cell.fill = header_fill
-                extra.freeze_panes = "A2"
+        stripe_fill = PatternFill("solid", fgColor="F1F5F9")
+        header_font = Font(name="Aptos", bold=True, color="FFFFFF")
+        body_font = Font(name="Aptos", size=10, color="243447")
+        for current in workbook.worksheets:
+            current.sheet_view.showGridLines = False
+            current.freeze_panes = "A2" if current.max_row > 1 else "A1"
+            if current.max_row and current.max_column:
+                current.auto_filter.ref = current.dimensions
+            for cell in current[1]:
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            current.row_dimensions[1].height = 30
+            for row_index, row in enumerate(current.iter_rows(min_row=2), start=2):
+                for cell in row:
+                    cell.font = body_font
+                    cell.alignment = Alignment(vertical="top", wrap_text=True)
+                    if row_index % 2 == 0:
+                        cell.fill = stripe_fill
+            if current.title != "Findings":
+                for column_index in range(1, current.max_column + 1):
+                    letter = current.cell(row=1, column=column_index).column_letter
+                    header_text = str(current.cell(row=1, column=column_index).value or "")
+                    width = max(
+                        [len(header_text)]
+                        + [len(str(current.cell(row, column_index).value or ""))
+                           for row in range(2, min(current.max_row, 250) + 1)]
+                    )
+                    current.column_dimensions[letter].width = min(max(width + 2, 12), 42)
         safe_save_workbook(workbook, path)

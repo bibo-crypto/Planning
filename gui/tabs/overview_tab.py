@@ -102,6 +102,8 @@ HEADERS_IT = {
     "ritardo_consegna": "Ritardo (gg)",
     "prezzo": "Prezzo Ord.", "prezzo_lisini": "Prezzo Listini", "issue": "Problema",
     "title": "Titolo", "message": "Descrizione", "severity": "Gravità",
+    "fase_produzione": "Fase produzione",
+    "critical_status": "Stato critico",
 }
 def price_error_card(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """The rows of the "Errori Prezzo" window and the number on its card.
@@ -427,6 +429,64 @@ def _delivery_due_within_days(delivery_dates: pd.Series, days: int, today=None) 
     start = pd.Timestamp.now().normalize() if today is None else pd.Timestamp(today).normalize()
     end = start + timedelta(days=days)
     return dates.notna() & dates.ge(start) & dates.le(end)
+
+
+def build_critical_delivery_colors(df: pd.DataFrame, today=None, soon_days: int = DELIVERY_ALERT_DAYS) -> pd.DataFrame:
+    """Build the concise critical-colour list used by the Overview.
+
+    This uses the same delivery-date choice as the existing dashboard:
+    calculated delivery_date for Elvy and consegna for other clients.
+    Overdue and near-due colours are kept together, with an explicit status.
+    """
+    if df is None or df.empty:
+        return pd.DataFrame(columns=[
+            "cliente", "codice", "colore", "ordine", "riga", "rocche", "delivery_date",
+            "days_to_delivery", "fase_produzione", "bagno", "mc", "critical_status",
+        ])
+    frame = df.copy()
+    is_elvy = frame.get("cliente", pd.Series("", index=frame.index)).astype(str).str.upper().isin(
+        {"ELVY", "3009", "3009.0"}
+    )
+    derived = pd.to_datetime(frame.get("delivery_date", pd.Series(index=frame.index)), format="mixed", errors="coerce")
+    original = pd.to_datetime(frame.get("consegna", pd.Series(index=frame.index)), format="mixed", errors="coerce")
+    due = original.where(~is_elvy, derived)
+    today_ts = pd.Timestamp.now().normalize() if today is None else pd.Timestamp(today).normalize()
+    status = frame.get("new_comment", pd.Series("", index=frame.index)).fillna("").astype(str).str.strip().str.casefold()
+    exit_date = pd.to_datetime(
+        frame.get("data_uscita", pd.Series(index=frame.index)), format="mixed", errors="coerce"
+    )
+    not_shipped = ~status.eq("spedita") & exit_date.isna()
+    remaining = frame.get("rocche", pd.Series(index=frame.index)).map(parse_number)
+    has_remaining = remaining.notna() & remaining.gt(0)
+    mask = (
+        due.notna()
+        & due.le(today_ts + pd.Timedelta(days=soon_days))
+        & not_shipped
+        & has_remaining
+    )
+    result = frame.loc[mask].copy()
+    if result.empty:
+        return pd.DataFrame(columns=[
+            "cliente", "codice", "colore", "ordine", "riga", "rocche", "delivery_date",
+            "days_to_delivery", "fase_produzione", "bagno", "mc", "critical_status",
+        ])
+    result["days_to_delivery"] = (due.loc[mask] - today_ts).dt.days
+    result["delivery_date"] = due.loc[mask].dt.strftime("%d/%m/%Y")
+    result["rocche"] = remaining.loc[mask]
+
+    result["fase_produzione"] = result.get(
+        "new_comment", pd.Series("", index=result.index)
+    ).fillna("").astype(str).str.strip()
+    result["bagno"] = result.get(
+        "bagno", pd.Series("", index=result.index)
+    ).fillna("").astype(str).str.strip()
+    result["mc"] = result.get(
+        "mc", pd.Series("", index=result.index)
+    ).fillna("").astype(str).str.strip()
+    result["critical_status"] = result["days_to_delivery"].map(
+        lambda days: "LATE" if int(days) < 0 else "NEAR"
+    )
+    return result.sort_values("days_to_delivery", ascending=True)
 
 
 class OverviewTab(ttk.Frame):
@@ -877,6 +937,7 @@ class OverviewTab(ttk.Frame):
             elvy_delivery.loc[elvy_due_mask].dt.normalize()
             - today
         ).dt.days
+        critical_df = build_critical_delivery_colors(df, today=today)
         total_yarn_kg = (
             magazino["mag_peso"].sum() if not magazino.empty and "mag_peso" in magazino else 0.0
         )
@@ -885,9 +946,13 @@ class OverviewTab(ttk.Frame):
                        "mc", "cq", "bagno", "new_comment", "delivery_date"]
         self._add_card(0, "📋 Totale partite", f"{len(df):,}",
                         on_click=lambda: self._open_data_ticket("Totale partite", df, totale_cols, "totale_partite.xlsx"))
-        magazino_cols = ["articolo", "titolo", "partita", "mag_rocche", "mag_peso"]
-        self._add_card(1, "🧵 Filato disponibile", f"{total_yarn_kg:,.0f} kg",
-                        on_click=lambda: self._open_data_ticket("Filato disponibile", magazino, magazino_cols, "filato_disponibile.xlsx"))
+        critical_cols = ["cliente", "codice", "colore", "ordine", "riga", "rocche", "delivery_date", "days_to_delivery",
+                         "fase_produzione", "bagno", "mc", "critical_status"]
+        late_count = int((critical_df["critical_status"] == "LATE").sum()) if not critical_df.empty else 0
+        self._add_card(1, "🔴 Colori critici", f"{len(critical_df):,}",
+                        alert=late_count == 0 and len(critical_df) > 0, danger=late_count > 0,
+                        on_click=lambda: self._open_data_ticket("Colori critici vicino/scaduti alla consegna",
+                                                                critical_df, critical_cols, "colori_critici_consegna.xlsx"))
         ready_cols = ["cliente", "codice", "colore", "titolo", "prezzo", "prezzo_lisini", "partita", "rocche", "mc", "bagno"]
         self._add_card(2, "📦 Pronte da spedire", str(n_ready_colors),
                         on_click=lambda: self._open_data_ticket("Colori pronti da spedire (senza uscita)", ready_df, ready_cols, "colori_pronti.xlsx"))
@@ -1017,7 +1082,8 @@ class OverviewTab(ttk.Frame):
         ).grid(row=0, column=0, sticky="w", padx=10, pady=8)
         toolbar = ttk.Frame(window)
         toolbar.grid(row=0, column=0, sticky="e", padx=10, pady=8)
-        search = tk.StringVar()
+        search = tk.StringVar(master=window)
+        window._search_var = search
         ttk.Label(toolbar, text="Search:").pack(side="left")
         entry = ttk.Entry(toolbar, textvariable=search, width=28)
         entry.pack(side="left", padx=5)
@@ -1216,7 +1282,8 @@ class OverviewTab(ttk.Frame):
         ttk.Label(window, text=title, font=("Segoe UI", 12, "bold")).grid(row=0, column=0, sticky="w", padx=10, pady=8)
         toolbar = ttk.Frame(window)
         toolbar.grid(row=0, column=0, sticky="e", padx=10, pady=8)
-        search = tk.StringVar()
+        search = tk.StringVar(master=window)
+        window._search_var = search
         ttk.Label(toolbar, text="Search:").pack(side="left")
         search_entry = ttk.Entry(toolbar, textvariable=search, width=28)
         search_entry.pack(side="left", padx=5)

@@ -88,6 +88,24 @@ def test_customers_with_few_runs_are_not_listed(tmp_path):
     assert list(result.customers.index) == ["BIG"]
 
 
+def test_month_specific_customer_and_machine_frames_keep_full_entities(tmp_path):
+    rows = ([run("MC01", customer="BIG", start=dt.datetime(2026, 9, 10, 8, 0)) for _ in range(4)]
+            + [run("MC02", customer="OTHER", start=dt.datetime(2026, 10, 10, 8, 0)) for _ in range(3)])
+    result = build(tmp_path, rows)
+    assert set(result.customer_monthly.index.get_level_values("month")) == {"2026-09", "2026-10"}
+    assert set(result.customer_monthly.index.get_level_values("customer")) == {"BIG", "OTHER"}
+    assert set(result.machine_monthly.index.get_level_values("machine")) == {"MC01", "MC02"}
+    assert {"median_over_min", "median_theo_min", "over_pct"} <= set(result.machine_monthly.columns)
+
+
+def test_machine_month_view_retains_median_time_difference_and_theoretical_percentage(tmp_path):
+    result = build(tmp_path, [run("MC01", over=-60, theo=600)])
+    row = result.machine_monthly.loc[("2026-05", "MC01")]
+    assert row["median_over_min"] == -60
+    assert row["median_theo_min"] == 600
+    assert row["over_pct"] == pytest.approx(-10)
+
+
 def test_a_file_without_the_needed_columns_gives_no_figures(tmp_path):
     path = tmp_path / "PRODUZIONE.xlsx"
     pd.DataFrame([["Machine Name", "Start", "Partia Col", "Codice", "End", "Color RGB", "Process type", "Peso2"],
@@ -194,7 +212,12 @@ def test_a_machine_with_a_high_redye_share_is_flagged(tmp_path):
 # ----------------------------------------------------------------------------- customers = the name before the first "-"
 @pytest.mark.parametrize("cliente, customer", [
     ("MED-ETON AB", "MED"), ("MED-FAST TRACK", "MED"), ("EL KAMAL-LETTER 100", "EL KAMAL"), ("EL KAMAL-(LETTER 78)", "EL KAMAL"),
-    ("EL KAMAL - LETTER 9", "EL KAMAL"), ("ELVY", "ELVY"), (" ICA ", "ICA"), ("-X", "-X"), ("A-B-C", "A")])
+    ("EL KAMAL - LETTER 9", "EL KAMAL"), ("ELVY", "ELVY"), (" ICA ", "ICA"), ("-X", "-X"), ("A-B-C", "A"),
+    ("ALBINI-PROVA", "MED"), ("Albini (Factory)", "MED"), ("MY MED-PROVA", "MED"),
+    ("EL KAMAL (LETTER 108)", "EL KAMAL"), ("AL- KAMAL", "EL KAMAL"), ("ELKAMAL", "EL KAMAL"),
+    ("SHARABATI-EXTRA", "SHARABATI"), ("EXTRA SHARABATI", "SHARABATI"),
+    ("EXTRA-ELVY-NEW", "ELVY"), ("ENVA TEST", "ENVA"), ("NAGA-X", "NAGA"),
+    ("NAGATEX", "NAGA"), ("NAGATEX-TEST", "NAGA")])
 def test_a_customer_is_the_name_before_the_first_dash(cliente, customer):
     assert insights.customer_group(cliente) == customer
 
@@ -206,6 +229,25 @@ def test_the_names_of_one_customer_are_added_up_before_the_minimum_runs_is_appli
     result = build(tmp_path, rows)
     assert list(result.customers.index) == ["MED"]                             # 34 runs together; SMALL has only 5
     assert result.customers.loc["MED", "runs"] == 34 and result.customers.loc["MED", "redye_share"] == pytest.approx(6 / 34)
+
+
+def test_known_customer_name_variants_are_merged_in_monthly_and_full_views(tmp_path):
+    rows = ([run("MC01", customer="EL KAMAL (LETTER 108)", start=dt.datetime(2026, 9, 10, 8, 0)) for _ in range(10)]
+            + [run("MC02", customer="AL- KAMAL", start=dt.datetime(2026, 10, 10, 8, 0)) for _ in range(10)]
+            + [run("MC01", customer="MED-PROVA", start=dt.datetime(2026, 9, 10, 8, 0)) for _ in range(12)]
+            + [run("MC02", customer="ALBINI (EXTRA)", start=dt.datetime(2026, 10, 10, 8, 0)) for _ in range(12)])
+    result = build(tmp_path, rows)
+    assert result.customers_all.loc["EL KAMAL", "runs"] == 20
+    assert result.customers_all.loc["MED", "runs"] == 24
+    assert set(result.customer_monthly.index.get_level_values("customer")) == {"EL KAMAL", "MED"}
+
+
+def test_naga_and_nagatex_production_are_grouped_as_one_customer(tmp_path):
+    rows = [run("MC01", customer="NAGA") for _ in range(12)]
+    rows.extend(run("MC01", customer="NAGATEX") for _ in range(13))
+    result = build(tmp_path, rows)
+    assert list(result.customers_all.index) == ["NAGA"]
+    assert result.customers_all.loc["NAGA", "runs"] == 25
 
 
 def test_a_customer_written_in_two_cases_is_one_customer_spelled_the_usual_way(tmp_path):

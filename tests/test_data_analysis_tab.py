@@ -232,10 +232,22 @@ def sample_insights():
     months = pd.DataFrame({"runs": [260, 79], "kg": [1.0e5, 3.0e4], "redye_share": [0.07, 0.038], "alarms_per_run": [17.0, 18.6],
                            "median_over_min": [-40.0, float("nan")]}, index=["2026-09", "2026-10"])
     customers = pd.DataFrame({"runs": [138], "kg": [16276.0], "redye_share": [0.27]}, index=["EL KAMAL"])
+    customer_monthly = pd.DataFrame(
+        {"runs": [138], "kg": [16276.0], "redye_share": [0.27]},
+        index=pd.MultiIndex.from_tuples([("2026-09", "EL KAMAL")], names=["month", "customer"]),
+    )
+    machine_monthly = pd.DataFrame(
+        {"runs": [300, 12], "kg": [210000.0, 90.0], "redye_share": [0.04, 0.0],
+         "median_over_min": [-282.0, float("nan")], "median_theo_min": [879.0, float("nan")],
+         "over_pct": [-32.1, float("nan")]},
+        index=pd.MultiIndex.from_tuples([("2026-09", "MC04"), ("2026-09", "MC11")],
+                                         names=["month", "machine"]),
+    )
     return ProductionInsights(first_start=pd.Timestamp("2025-02-02"), last_start=pd.Timestamp("2026-10-06"), runs_total=6475,
                               runs_used=6475, runs_excluded=0, runs_repaired=799, runs_with_times=6473, runs_time_rebuilt=1122, runs_blind_bath=2,
                               redye_signals={"Ordine starts with L": 54, "Codice ends in RI/AR/AY": 330}, machines=machines, months=months,
-                              customers=customers)
+                              customers=customers, customers_all=customers, customer_monthly=customer_monthly,
+                              machine_monthly=machine_monthly)
 
 
 def rows_of(tree):
@@ -249,14 +261,39 @@ def test_the_production_page_shows_machines_months_and_customers(root):
     tab.start()
     assert pump(root, lambda: tab.report is not None)
     machines = rows_of(tab.machine_tree)
-    assert machines[0][:2] == ("MC04", "300") and machines[0][4] == "-282" and machines[0][5] == "-32%"
-    assert machines[1][4] == "" and machines[1][5] == ""                      # no times for MC11: blank, not "nan"
+    assert machines == [("MC04", "300", "210,000", "-282", "-32%", "4.0%"),
+                        ("MC11", "12", "90", "", "", "0.0%")]
     assert rows_of(tab.month_tree)[1][:2] == ("2026-10", "79")
     assert rows_of(tab.customer_tree) == [("EL KAMAL", "138", "16,276", "27.0%")]
     note = tab.production_note.get()
     assert "6,475 runs from 02/02/2025 to 06/10/2026" in note and "799 rows with misplaced cells were realigned first" in note
     assert "1,122 empty Actual times were rebuilt" in note and "Ordine starts with L (54)" in note and "2 blind baths (T.C)" in note
     assert "left out" not in note and "months the machines logged" not in note
+
+
+def test_selecting_a_month_hides_zero_production_customers_but_keeps_machine_zeroes(root):
+    result = report(SAMPLE[0])
+    result.insights = sample_insights()
+    tab = make_tab(root, result)
+    tab.start()
+    assert pump(root, lambda: tab.report is not None)
+    october = next(item for item in tab.month_tree.get_children()
+                   if tab.month_tree.set(item, "month") == "2026-10")
+    tab.month_tree.selection_set(october)
+    tab.month_tree.event_generate("<<TreeviewSelect>>")
+    root.update()
+    assert rows_of(tab.customer_tree) == []
+    assert rows_of(tab.machine_tree) == [("MC04", "0", "0", "", "", "0.0%"),
+                                          ("MC11", "0", "0", "", "", "0.0%")]
+
+
+def test_production_treeview_heading_sorts_numbers_and_dates(root):
+    tab = make_tab(root, report(SAMPLE[0]))
+    tab._fill_production(sample_insights())
+    tab.month_tree._production_sort_methods["runs"]("runs")
+    assert [tab.month_tree.set(item, "runs") for item in tab.month_tree.get_children()] == ["79", "260"]
+    tab.month_tree._production_sort_methods["runs"]("runs")
+    assert [tab.month_tree.set(item, "runs") for item in tab.month_tree.get_children()] == ["260", "79"]
 
 
 def test_the_production_page_says_so_when_there_are_no_figures(root):
@@ -295,6 +332,12 @@ def test_export_adds_machine_month_and_customer_sheets(root, tmp_path, monkeypat
     machines = list(book["Machines"].iter_rows(values_only=True))
     assert machines[0][0] == "Machine" and machines[1][0] == "MC04" and machines[1][1] == 300
     assert machines[2][machines[0].index("median_over_min")] is None                 # NaN is an empty cell
+    assert book["Findings"].auto_filter.ref == book["Findings"].dimensions
+    assert book["Findings"].freeze_panes == "A2"
+    assert book["Months"].sheet_view.showGridLines is False
+    assert book["Months"].auto_filter.ref == book["Months"].dimensions
+    assert book["Months"]["A1"].fill.fgColor.rgb.endswith("16324F")
+    assert book["Months"]["A2"].fill.fgColor.rgb.endswith("F1F5F9")
 
 
 def test_a_value_that_rounds_to_zero_is_shown_as_zero_not_minus_zero():
@@ -338,6 +381,10 @@ def test_the_extract_writes_every_row_of_the_selected_problem_with_the_fix(root,
     assert len(rows) == 13 and rows[0] == ("Excel row", "Detail", "Suggested fix") and rows[-1][0] == 21
     assert {r[2] for r in rows[1:]} == {"Delete the repeated rows"} and "12 rows" in shown[0][1]
     assert asked["initialfile"].startswith("listini_duplicate_rows_") and asked["initialfile"].endswith(".xlsx")
+    extract = openpyxl.load_workbook(target)
+    assert extract["Items"].sheet_view.showGridLines is False
+    assert extract["Items"].auto_filter.ref == extract["Items"].dimensions
+    assert extract["Items"]["A2"].fill.fgColor.rgb.endswith("F1F5F9")
 
 
 def test_a_cancelled_extract_writes_nothing_and_a_failed_one_is_shown(root, tmp_path, monkeypatch):

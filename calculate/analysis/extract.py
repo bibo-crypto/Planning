@@ -92,11 +92,17 @@ def write_finding_workbook(finding: Finding, report: AnalysisReport | None, path
         problem.append([label, ""])
         _put(problem.cell(problem.max_row, 2), value)
         problem.cell(problem.max_row, 1).font = Font(bold=True)
+    problem.sheet_view.showGridLines = False
     problem.column_dimensions["A"].width = 24
     problem.column_dimensions["B"].width = 110
+    label_fill = PatternFill("solid", fgColor="E8EEF5")
     for row in problem.iter_rows():
         for cell in row:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
+        row[0].fill = label_fill
+        row[0].font = Font(bold=True, color="16324F")
+        problem.row_dimensions[row[0].row].height = 30
+    problem.freeze_panes = "A1"
 
     sheet = book.create_sheet("Items")
     columns = item_columns(finding)
@@ -111,18 +117,23 @@ def write_finding_workbook(finding: Finding, report: AnalysisReport | None, path
         _put(sheet.cell(number, len(header)), item.get(FIX_COLUMN) or finding.action)
 
     fill = PatternFill("solid", fgColor="16324F")
+    stripe_fill = PatternFill("solid", fgColor="F1F5F9")
     for cell in sheet[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = fill
         cell.alignment = Alignment(wrap_text=True, vertical="center")
+    sheet.row_dimensions[1].height = 30
     for index, name in enumerate(header, start=1):
         longest = max([len(str(name))] + [len(str(sheet.cell(r, index).value or "")) for r in range(2, min(sheet.max_row, 200) + 1)])
         sheet.column_dimensions[get_column_letter(index)].width = min(max(12, longest + 2), 70 if name == FIX_COLUMN else 60)
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
-    for row in sheet.iter_rows(min_row=2):
+    for row_index, row in enumerate(sheet.iter_rows(min_row=2), start=2):
         for cell in row:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
+            if row_index % 2 == 0:
+                cell.fill = stripe_fill
 
+    sheet.sheet_view.showGridLines = False
     safe_save_workbook(book, Path(path))
     return len(items)
