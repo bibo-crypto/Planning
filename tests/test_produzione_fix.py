@@ -16,7 +16,7 @@ HEADER = ["Machine", "Machine Name", "Ordine", "Bagno", "Partia Col", "Rilavoraz
           "Consume acqua", "Codice", "Titolo", "Cliente", "Des.Colore", "Color RGB", "Process", "Process type", "Start", "End",
           "Theoric Time", "Actual time", "Time Diff.", "Adds #", "Alarms #", "Manual Op.s #", "Step Change #", None, None, None]
 P = {name: index for index, name in enumerate(HEADER) if name}
-START, END = "21.04.25   11:27:26 pm", "22.04.25   09:25:08 am"
+START, END = "22.04.25   06:00:00 am", "22.04.25   03:00:00 pm"          # a run inside one day: its dyeing day is not in doubt
 THEO, ACTUAL, DIFF = dt.time(8, 42), dt.time(9, 57, 42), dt.time(1, 15, 42)
 FRONT = ["3303", "MC08", "D-1", "S1", "P%d", 0, 224.6666666666667, None, None, 1000]
 DATE_FORMAT = r"dd\-mm\-yyyy"
@@ -227,3 +227,86 @@ def test_the_command_line_tool_writes_both_files_and_reports(tmp_path, capsys):
     assert "time cells one column left, fixed : 1" in out and "extra cells, realigned            : 1" in out
     assert (tmp_path / "PRODUZIONE_fixed.xlsx").exists() and (tmp_path / "PRODUZIONE_fix_log.xlsx").exists()
     assert tool.main([str(tmp_path / "missing.xlsx")]) == 1
+
+
+# ----------------------------------------------------------------------------- runs that cross midnight, and the audit sheets
+C_START, C_END = "21.04.25   11:27:26 pm", "22.04.25   09:25:08 am"
+
+
+def crossing(n, date=None):
+    row = normal(n, date)
+    row[P["Start"]], row[P["End"]] = C_START, C_END
+    return row
+
+
+def crossing_rows(dated_by_end: int, dated_by_start: int = 0) -> dict:
+    rows = {}
+    for i in range(dated_by_end):
+        rows[2 + i] = crossing(i + 1, dt.datetime(2025, 4, 22))               # dated by its End day
+    for i in range(dated_by_start):
+        rows[2 + dated_by_end + i] = crossing(100 + i, dt.datetime(2025, 4, 21))      # dated by its Start day
+    rows[2 + dated_by_end + dated_by_start] = crossing(900)                    # the run without a date
+    return rows
+
+
+def last_row(rows):
+    return max(rows)
+
+
+def test_a_run_that_crosses_midnight_is_filled_when_the_file_proves_the_end_day_rule(tmp_path):
+    rows = crossing_rows(30)
+    report = fix_workbook(build(tmp_path / "PRODUZIONE.xlsx", rows))
+    ws = openpyxl.load_workbook(report.output).worksheets[0]
+    assert ws.cell(last_row(rows), P["Step Change #"] + 2).value == dt.datetime(2025, 4, 22)
+    assert report.dates["filled"] == 1 and report.review == [] and report.date_rule.crossing == (30, 30)
+    changed = openpyxl.load_workbook(report.log)["Changed rows"]
+    basis = [r[7] for r in changed.iter_rows(min_row=2, values_only=True)]
+    assert "30 of 30 runs that cross midnight are dated by their End day (100.0%)" in basis[0]
+
+
+def test_a_run_that_crosses_midnight_is_left_for_review_when_the_dated_rows_disagree(tmp_path):
+    rows = crossing_rows(20, dated_by_start=10)                                 # 20 of 30: the End rule is not proven
+    report = fix_workbook(build(tmp_path / "PRODUZIONE.xlsx", rows))
+    ws = openpyxl.load_workbook(report.output).worksheets[0]
+    undated = last_row(rows)
+    assert ws.cell(undated, P["Step Change #"] + 2).value is None                    # nothing was invented
+    assert report.dates["review"] == 1 and [r.excel_row for r in report.review] == [undated]
+    book = openpyxl.load_workbook(report.log)
+    review = list(book["Review"].iter_rows(min_row=2, values_only=True))
+    assert review == [(undated, "P900", "MC08", C_START, C_END, review[0][5])]
+    assert "not confirmed" in review[0][5] and "20 of 30" in review[0][5]
+    summary = {r[0]: r[1] for r in book["Summary"].iter_rows(values_only=True) if r[0]}
+    assert summary["Rows left for REVIEW (dyeing day not written, see the Review sheet)"] == 1
+    assert summary["Evidence for runs that cross midnight"].startswith("20 of 30 runs that cross midnight")
+
+
+def test_without_a_single_dated_crossing_run_the_rule_is_not_assumed(tmp_path):
+    rows = {2: normal(1, dt.datetime(2025, 4, 22)), 3: crossing(2)}                  # a same-day dated row says nothing about crossings
+    report = fix_workbook(build(tmp_path / "PRODUZIONE.xlsx", rows))
+    assert report.dates["review"] == 1 and openpyxl.load_workbook(report.output).worksheets[0].cell(3, P["Step Change #"] + 2).value is None
+
+
+def test_the_review_row_keeps_everything_else_untouched(tmp_path):
+    rows = {2: normal(1, dt.datetime(2025, 4, 22)), 3: crossing(2, date=10865)}      # a number in the cell of an unproven crossing run
+    path = build(tmp_path / "PRODUZIONE.xlsx", rows)
+    report = fix_workbook(path)
+    with zipfile.ZipFile(path) as a, zipfile.ZipFile(report.output) as b:
+        assert a.read("xl/worksheets/sheet1.xml") == b.read("xl/worksheets/sheet1.xml")     # not a byte changed
+    assert report.changed == [] and report.dates["review"] == 1
+
+
+def test_the_log_gives_the_original_and_final_value_the_type_and_the_reason_of_every_changed_cell(fixed):
+    _source, report, _ws = fixed
+    sheet = openpyxl.load_workbook(report.log)["Cell changes"]
+    rows = [r for r in sheet.iter_rows(min_row=2, values_only=True)]
+    assert [c.value for c in sheet[1]] == ["Excel row", "Partia Col", "Column", "Original value", "Final value", "Correction type", "Reason"]
+    by = {(r[0], r[2]): r for r in rows}
+    actual = by[(4, "Actual time")]                                                 # the left-shifted row
+    assert actual[3] == "(empty)" and actual[4] == "09:57:42" and actual[5].startswith("Realigned: the time cells were one column to the left")
+    assert "Time Diff. = Actual time - Theoric Time holds after the move" in actual[6]
+    day = by[(3, "Dyeing day (last column)")]
+    assert day[3] == "(empty)" and day[4] == "2025-04-22" and day[5] == "Dyeing day filled from End" and day[6].startswith("same day")
+    moved = by[(6, "Column after the dyeing day")]
+    assert moved[3] == "(empty)" and moved[4] == "10865" and "moved here" in moved[5]
+    assert (2, "Dyeing day (last column)") not in by                                # a date that was already there is not a change
+    assert len(by) == len(rows)

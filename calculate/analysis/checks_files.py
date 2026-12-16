@@ -213,7 +213,9 @@ def check_produzione_dyeing_day(table: RawTable, settings: AnalysisSettings) -> 
                 + (f"The report only fills it from row {table.excel_row(first_with)} on. " if first_with is not None else "")
                 + (f"{_n(numbers, 'row')} hold{'s' if numbers == 1 else ''} a number there instead of a date. " if numbers else "")
                 + "It is the End day in 99% of the rows that have it, so it can be filled for the others."),
-        action="tools/fix_produzione.py fills it from End (a date that is already there is never changed).",
+        action=("tools/fix_produzione.py fills it for a run that starts and ends on the same day, and for a run that crosses midnight "
+                "only when the file's own dated rows prove it is dated by its End day; the rest are listed for review. "
+                "A date that is already there is never changed."),
         count=count, examples=_rows(table, frame.index[missing], lambda i: f"End {ends[i]}"),
     )]
 

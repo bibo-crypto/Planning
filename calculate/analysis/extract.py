@@ -67,6 +67,18 @@ def _looks_numeric(text: str) -> bool:
         return False
 
 
+def _number_format(column: str, value) -> str | None:
+    value = _clean(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    name = column.casefold()
+    if "share" in name:
+        return "0.0%"
+    if "%" in name:
+        return '0"%"' if isinstance(value, int) else '0.0"%"'
+    return None
+
+
 def write_finding_workbook(finding: Finding, report: AnalysisReport | None, path: str | Path) -> int:
     """Write the extract of *finding* to *path* and return how many item rows it holds."""
     from openpyxl import Workbook
@@ -92,9 +104,9 @@ def write_finding_workbook(finding: Finding, report: AnalysisReport | None, path
         problem.append([label, ""])
         _put(problem.cell(problem.max_row, 2), value)
         problem.cell(problem.max_row, 1).font = Font(bold=True)
-    problem.sheet_view.showGridLines = False
     problem.column_dimensions["A"].width = 24
     problem.column_dimensions["B"].width = 110
+    problem.sheet_view.showGridLines = False
     label_fill = PatternFill("solid", fgColor="E8EEF5")
     for row in problem.iter_rows():
         for cell in row:
@@ -113,7 +125,12 @@ def write_finding_workbook(finding: Finding, report: AnalysisReport | None, path
         sheet.append([None] * len(header))
         number = sheet.max_row
         for index, column in enumerate(columns, start=1):
-            _put(sheet.cell(number, index), item.get(column, ""))
+            value = item.get(column, "")
+            cell = sheet.cell(number, index)
+            _put(cell, value)
+            number_format = _number_format(column, value)
+            if number_format:
+                cell.number_format = number_format
         _put(sheet.cell(number, len(header)), item.get(FIX_COLUMN) or finding.action)
 
     fill = PatternFill("solid", fgColor="16324F")
@@ -128,12 +145,12 @@ def write_finding_workbook(finding: Finding, report: AnalysisReport | None, path
         sheet.column_dimensions[get_column_letter(index)].width = min(max(12, longest + 2), 70 if name == FIX_COLUMN else 60)
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
+    sheet.sheet_view.showGridLines = False
     for row_index, row in enumerate(sheet.iter_rows(min_row=2), start=2):
         for cell in row:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
             if row_index % 2 == 0:
                 cell.fill = stripe_fill
 
-    sheet.sheet_view.showGridLines = False
     safe_save_workbook(book, Path(path))
     return len(items)

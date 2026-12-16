@@ -33,15 +33,19 @@ class ProductionInsights:
     runs_with_times: int = 0        # runs that have both a theoretical and an actual time
     runs_time_rebuilt: int = 0      # ... of which the actual time was rebuilt as Theoric Time + Time Diff.
     runs_blind_bath: int = 0
+    water_rows_excluded: int = 0    # runs with no valid weight or no valid water consumption: left out of Water / kg
     redye_signals: dict[str, int] = field(default_factory=dict)   # how many runs each re-dye signal marks
     alarms_recorded_from: str | None = None   # first month in which the machines logged alarms (earlier months read 0)
     plant: dict[str, float] = field(default_factory=dict)
     machines: pd.DataFrame = field(default_factory=pd.DataFrame)
     months: pd.DataFrame = field(default_factory=pd.DataFrame)
     customers: pd.DataFrame = field(default_factory=pd.DataFrame)
-    customer_monthly: pd.DataFrame = field(default_factory=pd.DataFrame)
-    machine_monthly: pd.DataFrame = field(default_factory=pd.DataFrame)
     customers_all: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # the same figures for each month: index (month 'YYYY-MM', machine / customer); a machine or customer that did not run in a month has no row
+    machines_by_month: pd.DataFrame = field(default_factory=pd.DataFrame)
+    machine_monthly: pd.DataFrame = field(default_factory=pd.DataFrame)
+    customers_by_month: pd.DataFrame = field(default_factory=pd.DataFrame)
+    customer_monthly: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _numeric(table: RawTable, frame: pd.DataFrame, name: str) -> pd.Series | None:
@@ -50,12 +54,7 @@ def _numeric(table: RawTable, frame: pd.DataFrame, name: str) -> pd.Series | Non
 
 
 def customer_group(name: str) -> str:
-    """Map a production Cliente label to one stable customer name.
-
-    Known customer labels may contain an extra prefix/suffix, spelling
-    separators, parentheses, or project codes.  Known names therefore win
-    over the generic "text before the first dash" rule.
-    """
+    """Map a production Cliente label to one stable customer name."""
     text = str(name).strip()
     if not text:
         return text
@@ -71,13 +70,12 @@ def customer_group(name: str) -> str:
         "NAGATEX": "NAGA",
         "ALBINI": "MED",
     }
-    compact = " ".join(text.upper().replace("_", " ").replace("/", " ").replace("-", " ")
-                      .replace("(", " ").replace(")", " ").split())
-
-    # AL-KAMAL / AL KAMAL / ELKAMAL are common spellings of EL KAMAL.
+    compact = " ".join(
+        text.upper().replace("_", " ").replace("/", " ").replace("-", " ")
+        .replace("(", " ").replace(")", " ").split()
+    )
     if "KAMAL" in compact:
         return "EL KAMAL"
-
     compact_tokens = set(compact.split())
     for canonical_name in ("SHARABATI", "ELVY", "ENVA", "NAGATEX", "NAGA", "ICA", "MED", "ALBINI"):
         if canonical_name in compact_tokens:
@@ -86,10 +84,6 @@ def customer_group(name: str) -> str:
     head = text.split("-", 1)[0].strip()
     if not head:
         return text
-
-    # Parenthesized/project suffixes on an unknown customer belong to the
-    # same generic customer label; keep the existing dash behavior for
-    # backward compatibility.
     head = head.split("(", 1)[0].strip()
     return head if head else text
 
@@ -102,7 +96,39 @@ def _customers(names: pd.Series) -> pd.Series:
     return key.map(spelling).where(grouped != "", "")
 
 
-def build_production_insights(table: RawTable, settings: AnalysisSettings) -> ProductionInsights | None:
+def _machine_stats(by) -> pd.DataFrame:
+    """The machine figures of one group of runs (a machine overall, or a machine in a month)."""
+    stats = pd.DataFrame({
+        "runs": by.size(),
+        "kg": by["kg"].sum(),
+        "avg_kg": by["kg"].mean(),
+        "runs_with_times": by["over"].count(),
+        "median_over_min": by["over"].median(),
+        "median_theo_min": by["theo"].median(),
+        "alarms_per_run": by["alarms_logged"].mean(),
+        "manual_per_run": by["manual_logged"].mean(),
+        "redye_share": by["redye"].mean(),
+    })
+    stats["over_pct"] = stats["median_over_min"] / stats["median_theo_min"] * 100
+    stats["water_per_kg"] = by["water_ok"].sum() / by["kg_water"].sum()
+    stats["water_excluded"] = by["water_bad"].sum()
+    return stats
+
+
+def _customer_stats(by) -> pd.DataFrame:
+    return pd.DataFrame({"runs": by.size(), "kg": by["kg"].sum(), "redye_share": by["redye"].mean()})
+
+
+# The per-run columns of the "produzione_analysis" snapshot (see production_store): everything the figures need, taken
+# after the layout repair.  The re-dye signals are NOT stored as results: the raw Ordine / Codice / Process type /
+# Rilavorazione are, so a change in the settings (suffix list) applies to a stored snapshot as well.
+RUN_COLUMNS = ("machine", "kg", "start", "theo", "act", "rebuilt", "alarms", "manual", "water",
+               "ordine", "codice", "process", "rework", "cliente", "unusable", "repaired")
+
+
+def prepare_runs(table: RawTable) -> pd.DataFrame | None:
+    """One row per PRODUZIONE row (after the layout repair) with the columns in ``RUN_COLUMNS``; None when the table
+    has no Machine Name / Peso column.  Rows that cannot be repaired stay in with ``unusable`` set."""
     frame = table.frame
     machine_col, weight_col = table.column("Machine Name"), table.column("Peso")
     if machine_col is None or weight_col is None:
@@ -111,14 +137,12 @@ def build_production_insights(table: RawTable, settings: AnalysisSettings) -> Pr
     if repaired is not None:
         frame, kinds = repaired
         unusable = kinds == layout_repair.UNREPAIRABLE
-        runs_repaired = int((kinds.isin([layout_repair.LEFT_SHIFT, layout_repair.EXTRA_CELLS])).sum())
+        fixed = kinds.isin([layout_repair.LEFT_SHIFT, layout_repair.EXTRA_CELLS])
     else:                                         # a table without the columns the repair needs: leave shifted rows out
         unusable = shifted_production_rows(frame)
         unusable = unusable if unusable is not None else pd.Series(False, index=frame.index)
-        runs_repaired = 0
+        fixed = pd.Series(False, index=frame.index)
     used = frame[~unusable]
-    if used.empty:
-        return None
 
     data = pd.DataFrame(index=used.index)
     data["machine"] = to_text(used[machine_col])
@@ -137,30 +161,66 @@ def build_production_insights(table: RawTable, settings: AnalysisSettings) -> Pr
         data["theo"], data["act"] = theo.where(valid), act.where(valid)
     else:
         data["theo"] = data["act"] = float("nan")
-    data["over"] = data["act"] - data["theo"]
     for key, name in (("alarms", "Alarms #"), ("manual", "Manual Op.s #"), ("water", "Consume acqua")):
         values = _numeric(table, used, name)
         data[key] = values if values is not None else float("nan")
     process_col, rework_col = table.column("Process type"), table.column("Rilavorazione")
-    order_col, code_col = table.column("Ordine"), table.column("Codice")
+    order_col, code_col, customer_col = table.column("Ordine"), table.column("Codice"), table.column("Cliente")
     empty = pd.Series("", index=used.index)
-    order = to_text(used[order_col]).str.upper() if order_col else empty
-    code = to_text(used[code_col]).str.upper().str.rstrip() if code_col else empty
+    data["ordine"] = to_text(used[order_col]).str.upper() if order_col else empty
+    data["codice"] = to_text(used[code_col]).str.upper().str.rstrip() if code_col else empty
+    data["process"] = to_text(used[process_col]) if process_col else empty
+    data["rework"] = to_numbers(used[rework_col]) if rework_col else float("nan")
+    data["cliente"] = to_text(used[customer_col]) if customer_col else empty
+
+    runs = data.reindex(frame.index)               # the rows left out come back as empty rows, flagged below
+    runs["rebuilt"] = runs["rebuilt"] == True  # noqa: E712 -- rows left out read NaN: not rebuilt
+    for column in ("machine", "ordine", "codice", "process", "cliente"):
+        runs[column] = runs[column].fillna("")
+    runs["unusable"] = unusable.astype(bool)
+    runs["repaired"] = fixed.astype(bool)
+    return runs[list(RUN_COLUMNS)].reset_index(drop=True)
+
+
+def build_production_insights(table: RawTable, settings: AnalysisSettings) -> ProductionInsights | None:
+    runs = prepare_runs(table)
+    return insights_from_runs(runs, settings) if runs is not None else None
+
+
+def insights_from_runs(runs: pd.DataFrame, settings: AnalysisSettings) -> ProductionInsights | None:
+    """The production figures from the per-run frame of ``prepare_runs`` (read from the file or from SQLite)."""
+    unusable = runs["unusable"].astype(bool)
+    runs_repaired = int(runs["repaired"].astype(bool).sum())
+    used = runs[~unusable]
+    if used.empty:
+        return None
+
+    data = pd.DataFrame(index=used.index)
+    for column in ("machine", "kg", "start", "theo", "act", "rebuilt", "alarms", "manual", "water"):
+        data[column] = used[column]
+    data["start"] = pd.to_datetime(data["start"])
+    data["rebuilt"] = data["rebuilt"].astype(bool)
+    data["over"] = data["act"] - data["theo"]
+    order, code = used["ordine"].fillna("").astype(str), used["codice"].fillna("").astype(str)
     signals = {
         "Ordine starts with L": order.str.startswith("L"),
         "Codice ends in " + "/".join(settings.redye_codice_suffixes): code.str.endswith(tuple(settings.redye_codice_suffixes)),
-        "Process type Ritintura / Ritinto": (to_text(used[process_col]).str.casefold().str.startswith("ritint")
-                                             if process_col else pd.Series(False, index=used.index)),
-        "Rilavorazione flag": (to_numbers(used[rework_col]).fillna(0) > 0 if rework_col else pd.Series(False, index=used.index)),
+        "Process type Ritintura / Ritinto": used["process"].fillna("").astype(str).str.casefold().str.startswith("ritint"),
+        "Rilavorazione flag": pd.to_numeric(used["rework"], errors="coerce").fillna(0) > 0,
     }
-    blind = code.str.endswith(settings.blind_bath_suffix.upper()) if code_col else pd.Series(False, index=used.index)
+    blind = code.str.endswith(settings.blind_bath_suffix.upper())
     redye = pd.Series(False, index=used.index)
     for signal in signals.values():
         redye |= signal
+    # Water per kg needs both numbers: a run with a weight but no water (or water but no weight) is left out of the
+    # numerator AND the denominator, or the ratio is skewed by whichever half is missing.
+    valid_water = (data["kg"] > 0) & (data["water"] > 0)
+    data["water_bad"] = ~valid_water
+    data["water_ok"] = data["water"].where(valid_water)
+    data["kg_water"] = data["kg"].where(valid_water)
     data["redye"] = redye.astype(float).where(~blind)         # a blind bath is neither a re-dye nor a production run
     data["blind"] = blind
-    customer_col = table.column("Cliente")
-    data["customer"] = _customers(to_text(used[customer_col])) if customer_col else ""
+    data["customer"] = _customers(used["cliente"].fillna("").astype(str)) if (used["cliente"] != "").any() else ""
     data = data[data["machine"] != ""]
 
     # The machines' alarm and manual-operation counters read 0 in the months before they were logged; averaging those
@@ -178,9 +238,9 @@ def build_production_insights(table: RawTable, settings: AnalysisSettings) -> Pr
     result = ProductionInsights(
         first_start=data["start"].min() if data["start"].notna().any() else None,
         last_start=data["start"].max() if data["start"].notna().any() else None,
-        runs_total=len(frame), runs_used=len(data), runs_excluded=int(unusable.sum()), runs_repaired=runs_repaired,
+        runs_total=len(runs), runs_used=len(data), runs_excluded=int(unusable.sum()), runs_repaired=runs_repaired,
         runs_with_times=int(data["over"].notna().sum()), runs_time_rebuilt=int((data["rebuilt"] & data["over"].notna()).sum()),
-        runs_blind_bath=int(data["blind"].sum()),
+        runs_blind_bath=int(data["blind"].sum()), water_rows_excluded=int((~valid_water).sum()),
         redye_signals={name: int((signal & ~blind).loc[data.index].sum()) for name, signal in signals.items()},
         alarms_recorded_from=str(alarms_from) if alarms_from is not None else None,
     )
@@ -189,24 +249,15 @@ def build_production_insights(table: RawTable, settings: AnalysisSettings) -> Pr
         "alarms_per_run": float(data["alarms_logged"].mean()),
         "manual_per_run": float(data["manual_logged"].mean()),
         "redye_share": float(data["redye"].mean()),
-        "water_per_kg": float(data["water"].sum() / data["kg"].sum()) if data["kg"].sum() else float("nan"),
+        "water_per_kg": float(data["water_ok"].sum() / data["kg_water"].sum()) if data["kg_water"].sum() else float("nan"),
     }
 
-    by_machine = data.groupby("machine")
-    machines = pd.DataFrame({
-        "runs": by_machine.size(),
-        "kg": by_machine["kg"].sum(),
-        "avg_kg": by_machine["kg"].mean(),
-        "runs_with_times": by_machine["over"].count(),
-        "median_over_min": by_machine["over"].median(),
-        "median_theo_min": by_machine["theo"].median(),
-        "alarms_per_run": by_machine["alarms_logged"].mean(),
-        "manual_per_run": by_machine["manual_logged"].mean(),
-        "redye_share": by_machine["redye"].mean(),
-    })
-    machines["over_pct"] = machines["median_over_min"] / machines["median_theo_min"] * 100
-    machines["water_per_kg"] = by_machine["water"].sum() / by_machine["kg"].sum()
-    result.machines = machines.sort_index()
+    result.machines = _machine_stats(data.groupby("machine")).sort_index()
+    data["month"] = data["start"].dt.to_period("M").astype(str).where(data["start"].notna(), "")
+    dated = data[data["month"] != ""]
+    if not dated.empty:
+        result.machines_by_month = _machine_stats(dated.groupby(["month", "machine"])).sort_index()
+        result.machine_monthly = result.machines_by_month
 
     if data["start"].notna().any():
         month = data["start"].dt.to_period("M")
@@ -219,41 +270,16 @@ def build_production_insights(table: RawTable, settings: AnalysisSettings) -> Pr
         months.index = months.index.astype(str)
         result.months = months.sort_index()
 
-        # Month-specific views deliberately keep the full Period x entity
-        # universe.  The UI uses these frames and fills absent combinations
-        # with zero, without changing the production calculations above.
-        by_month_machine = data.groupby([month, "machine"], dropna=False)
-        result.machine_monthly = pd.DataFrame({
-            "runs": by_month_machine.size(),
-            "kg": by_month_machine["kg"].sum(),
-            "redye_share": by_month_machine["redye"].mean(),
-            "median_over_min": by_month_machine["over"].median(),
-            "median_theo_min": by_month_machine["theo"].median(),
-        })
-        result.machine_monthly["over_pct"] = (
-            result.machine_monthly["median_over_min"] / result.machine_monthly["median_theo_min"] * 100
-        )
-        result.machine_monthly.index = pd.MultiIndex.from_tuples(
-            [(str(month), entity) for month, entity in result.machine_monthly.index],
-            names=("month", "machine"),
-        )
-
     named = data[data["customer"] != ""]
     if not named.empty:
-        by_customer = named.groupby("customer")
-        customers = pd.DataFrame({"runs": by_customer.size(), "kg": by_customer["kg"].sum(),
-                                  "redye_share": by_customer["redye"].mean()})
-        result.customers_all = customers.sort_index()
+        customers = _customer_stats(named.groupby("customer"))
+        result.customers_all = customers.sort_values(["redye_share", "runs"], ascending=False)
         result.customers = customers[customers["runs"] >= settings.min_runs].sort_values(
             ["redye_share", "runs"], ascending=False)
-        by_month_customer = named.groupby([named["start"].dt.to_period("M"), "customer"], dropna=False)
-        result.customer_monthly = pd.DataFrame({
-            "runs": by_month_customer.size(),
-            "kg": by_month_customer["kg"].sum(),
-            "redye_share": by_month_customer["redye"].mean(),
-        })
-        result.customer_monthly.index = pd.MultiIndex.from_tuples(
-            [(str(month), entity) for month, entity in result.customer_monthly.index],
-            names=("month", "customer"),
-        )
+        monthly = dated[dated["customer"] != ""]
+        if not monthly.empty:
+            result.customer_monthly = _customer_stats(monthly.groupby(["month", "customer"])).sort_index()
+            result.customers_by_month = result.customer_monthly[
+                result.customer_monthly.index.get_level_values("customer").isin(result.customers.index)
+            ]
     return result

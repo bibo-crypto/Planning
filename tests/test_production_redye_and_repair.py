@@ -17,7 +17,7 @@ HEADER = ["Machine", "Machine Name", "Ordine", "Bagno", "Partia Col", "Rilavoraz
           "Consume acqua", "Codice", "Titolo", "Cliente", "Des.Colore", "Color RGB", "Process", "Process type", "Start", "End",
           "Theoric Time", "Actual time", "Time Diff.", "Adds #", "Alarms #", "Manual Op.s #", "Step Change #", None, None, None]
 P = {name: index for index, name in enumerate(HEADER) if name}
-START, END = "21.04.25   11:27:26 pm", "22.04.25   09:25:08 am"
+START, END = "22.04.25   06:00:00 am", "22.04.25   03:00:00 pm"          # a run inside one day: its dyeing day is not in doubt
 THEO, ACTUAL, DIFF = dt.time(8, 42), dt.time(9, 57, 42), dt.time(1, 15, 42)      # real time is 75 min over theoretical
 
 

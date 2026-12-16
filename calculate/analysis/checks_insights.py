@@ -26,6 +26,12 @@ def _basis(insights: ProductionInsights) -> str:
     return f"Based on {insights.runs_used:,} runs." + ("".join(" " + n for n in notes))
 
 
+def _water_note(insights: ProductionInsights) -> str:
+    excluded = insights.water_rows_excluded
+    return (f" {excluded:,} run{'' if excluded == 1 else 's'} without a valid weight or water consumption "
+            f"{'is' if excluded == 1 else 'are'} left out of the water figures.") if excluded else ""
+
+
 def _hours(minutes: float) -> str:
     return f"{abs(minutes) / 60:.1f} h"
 
@@ -108,7 +114,7 @@ def rule_water(insights: ProductionInsights, settings: AnalysisSettings) -> list
         detail=(f"The median machine uses {median:.0f} per kg (the unit of the report's Consume acqua column); these use "
                 f"more than {settings.water_factor:g} times that. Light loads raise water per kg, so the average load "
                 "per run is shown; if other machines with lighter loads stay normal, the cause is the machine. "
-                + _basis(insights)),
+                + _basis(insights) + _water_note(insights)),
         action="Check the water meter and the bath ratio (Bagno Pieno / Bagno ridotto) of these machines.",
         examples=Examples.of(
             [_water_line(name, row, machines, high.index, judged.index) for name, row in high.iterrows()],

@@ -9,7 +9,7 @@ import logging
 from datetime import datetime
 from typing import Callable
 
-from calculate.analysis import readers
+from calculate.analysis import production_store, readers
 from calculate.analysis.checks_cross import CROSS_CHECKS
 from calculate.analysis.checks_files import GENERIC_CHECKS, PER_SOURCE_CHECKS
 from calculate.analysis.checks_insights import production_decisions
@@ -17,7 +17,6 @@ from calculate.analysis.checks_program import PROGRAM_CHECKS
 from calculate.analysis.checks_state import STATE_CHECKS
 from calculate.analysis.findings import AnalysisReport, Finding, Severity
 from calculate.analysis.inputs import ProgramState, collect_program_state
-from calculate.analysis.insights import build_production_insights
 from calculate.analysis.settings import AnalysisSettings, make
 
 logger = logging.getLogger(__name__)
@@ -63,11 +62,13 @@ def run_analysis(state: ProgramState | None = None, settings: AnalysisSettings |
         for check in PER_SOURCE_CHECKS.get(key, ()):
             _call(report, f"{key}.{check.__name__}", check, table, settings)
 
-    if "produzione" in tables:
+    if "produzione" in tables or production_store.has_snapshot():
         notify("Working out machine, month and customer figures", 0.80)
 
         def production_step():
-            report.insights = build_production_insights(tables["produzione"], settings)
+            # The stored snapshot is used when it is current (also on a computer without the file); else the file.
+            report.insights, report.insights_origin = production_store.production_insights(
+                tables.get("produzione"), files.get("produzione"), settings)
             return production_decisions(report.insights, settings) if report.insights is not None else []
 
         _call(report, "produzione.insights", production_step)

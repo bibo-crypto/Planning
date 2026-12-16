@@ -324,15 +324,13 @@ def _restore_frame(records, meta_json):
     return _apply_frame_metadata(frame, meta_json)
 
 
-def save_frame_cache(source_name, frame, source_path=None):
-    """Persist a normalized source as one compact JSON payload in SQLite.
+def _write_snapshot(conn, source_name, frame, source_path=None):
+    """Write one snapshot inside the transaction already open on *conn*; it never commits or rolls back.
 
-    A stable fingerprint lets an identical upload update only file metadata. When
-    content changes, replacement of the payload and metadata is atomic. Older
-    row-per-JSON snapshots are migrated on the next save or read.
+    Returns True when the stored data changed (False when the content is identical and only the file
+    metadata was refreshed).  The caller owns BEGIN / COMMIT / ROLLBACK, so several snapshots can share
+    one transaction (see save_frame_caches) while save_frame_cache keeps its one-snapshot behaviour.
     """
-    if frame is None:
-        return False
     source_name = str(source_name)
     fingerprint = frame_fingerprint(frame)
     mtime_ns = None
@@ -342,42 +340,54 @@ def save_frame_cache(source_name, frame, source_path=None):
         except OSError:
             pass
     saved_at = datetime.now().isoformat(timespec="seconds")
+    previous = conn.execute(
+        "SELECT data_fingerprint, payload_json FROM source_snapshot WHERE source_name=?", (source_name,)
+    ).fetchone()
+    changed = not previous or (previous["data_fingerprint"] or "") != fingerprint
+    needs_migration = bool(previous and previous["payload_json"] is None)
+
+    if not changed and not needs_migration:
+        conn.execute(
+            "UPDATE source_snapshot SET source_path=?, source_mtime_ns=?, saved_at=?, row_count=? WHERE source_name=?",
+            (str(source_path) if source_path else None, mtime_ns, saved_at, int(len(frame)), source_name),
+        )
+        return False
+
+    # Use pandas' vectorized serializer rather than Python json.dumps() for
+    # every row; this is much faster for large Listini/DFM/warehouse imports.
+    payload = frame.to_json(
+        orient="records", date_format="iso", force_ascii=False, double_precision=15,
+    )
+    column_meta = _column_meta(frame)
+    conn.execute(
+        "INSERT INTO source_snapshot(source_name,schema_version,source_path,source_mtime_ns,row_count,saved_at,data_fingerprint,column_meta,payload_json) "
+        "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source_name) DO UPDATE SET "
+        "schema_version=excluded.schema_version, source_path=excluded.source_path, "
+        "source_mtime_ns=excluded.source_mtime_ns, row_count=excluded.row_count, "
+        "saved_at=excluded.saved_at, data_fingerprint=excluded.data_fingerprint, "
+        "column_meta=excluded.column_meta, payload_json=excluded.payload_json",
+        (source_name, 3, str(source_path) if source_path else None, mtime_ns, int(len(frame)),
+         saved_at, fingerprint, column_meta, payload),
+    )
+    # Compact payload is canonical after this write; remove duplicate legacy rows.
+    conn.execute("DELETE FROM source_snapshot_row WHERE source_name=?", (source_name,))
+    conn.execute("DELETE FROM frame_cache WHERE source_name=?", (source_name,))
+    return changed
+
+
+def save_frame_cache(source_name, frame, source_path=None):
+    """Persist a normalized source as one compact JSON payload in SQLite.
+
+    A stable fingerprint lets an identical upload update only file metadata. When
+    content changes, replacement of the payload and metadata is atomic. Older
+    row-per-JSON snapshots are migrated on the next save or read.
+    """
+    if frame is None:
+        return False
     conn = get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        previous = conn.execute(
-            "SELECT data_fingerprint, payload_json FROM source_snapshot WHERE source_name=?", (source_name,)
-        ).fetchone()
-        changed = not previous or (previous["data_fingerprint"] or "") != fingerprint
-        needs_migration = bool(previous and previous["payload_json"] is None)
-
-        if not changed and not needs_migration:
-            conn.execute(
-                "UPDATE source_snapshot SET source_path=?, source_mtime_ns=?, saved_at=?, row_count=? WHERE source_name=?",
-                (str(source_path) if source_path else None, mtime_ns, saved_at, int(len(frame)), source_name),
-            )
-            conn.commit()
-            return False
-
-        # Use pandas' vectorized serializer rather than Python json.dumps() for
-        # every row; this is much faster for large Listini/DFM/warehouse imports.
-        payload = frame.to_json(
-            orient="records", date_format="iso", force_ascii=False, double_precision=15,
-        )
-        column_meta = _column_meta(frame)
-        conn.execute(
-            "INSERT INTO source_snapshot(source_name,schema_version,source_path,source_mtime_ns,row_count,saved_at,data_fingerprint,column_meta,payload_json) "
-            "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source_name) DO UPDATE SET "
-            "schema_version=excluded.schema_version, source_path=excluded.source_path, "
-            "source_mtime_ns=excluded.source_mtime_ns, row_count=excluded.row_count, "
-            "saved_at=excluded.saved_at, data_fingerprint=excluded.data_fingerprint, "
-            "column_meta=excluded.column_meta, payload_json=excluded.payload_json",
-            (source_name, 3, str(source_path) if source_path else None, mtime_ns, int(len(frame)),
-             saved_at, fingerprint, column_meta, payload),
-        )
-        # Compact payload is canonical after this write; remove duplicate legacy rows.
-        conn.execute("DELETE FROM source_snapshot_row WHERE source_name=?", (source_name,))
-        conn.execute("DELETE FROM frame_cache WHERE source_name=?", (source_name,))
+        changed = _write_snapshot(conn, source_name, frame, source_path)
         conn.commit()
         return changed
     except Exception:
@@ -385,6 +395,48 @@ def save_frame_cache(source_name, frame, source_path=None):
         raise
     finally:
         conn.close()
+
+
+def save_frame_caches(items):
+    """Save several snapshots in ONE transaction: all of them are stored, or none is.
+
+    *items* is an iterable of ``(source_name, frame, source_path)`` tuples.  Returns
+    ``{source_name: changed}``.  Any failure rolls everything back and is re-raised, so a
+    multi-snapshot import (DFM: one snapshot per customer prefix + the Articolo/Colore pairs)
+    can never end half-saved.
+    """
+    items = [(str(name), frame, path) for name, frame, path in items if frame is not None]
+    if not items:
+        return {}
+    conn = get_conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        result = {name: _write_snapshot(conn, name, frame, path) for name, frame, path in items}
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def delete_frame_cache(source_name):
+    """Remove one snapshot (every storage form of it); True when something was removed."""
+    source_name = str(source_name)
+    conn = get_conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        removed = 0
+        for table in ("source_snapshot", "source_snapshot_row", "frame_cache"):
+            removed += conn.execute(f"DELETE FROM {table} WHERE source_name=?", (source_name,)).rowcount
+        conn.commit()
+        return removed > 0
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
 
 def snapshot_meta(source_name):
     """(source_path, source_mtime_ns) a snapshot was built from; {} if there is none."""

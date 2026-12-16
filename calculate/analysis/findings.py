@@ -76,6 +76,8 @@ class AnalysisReport:
     finished_at: datetime | None = None
     # production figures (calculate.analysis.insights.ProductionInsights) behind the decisions; None when not built
     insights: object | None = None
+    # where those figures came from: "SQLite snapshot" (stored at upload) or "file" (the PRODUZIONE workbook was read)
+    insights_origin: str = ""
     # source key -> the file that was read (for the Excel extract of a finding)
     source_files: dict[str, str] = field(default_factory=dict)
 

@@ -11,7 +11,7 @@ HEADER = ["Machine", "Machine Name", "Ordine", "Bagno", "Partia Col", "Rilavoraz
           "Theoric Time", "Actual time", "Time Diff.", "Adds #", "Alarms #", "Manual Op.s #", "Step Change #", "_col26", "_col27", "_col28"]
 P = {name: index for index, name in enumerate(HEADER)}
 LAYOUT = lr.Layout.from_columns(HEADER)
-START, END = "21.04.25   11:27:26 pm", "22.04.25   09:25:08 am"
+START, END = "22.04.25   06:00:00 am", "22.04.25   03:00:00 pm"          # a run inside one day: its dyeing day is not in doubt
 THEO, ACTUAL, DIFF = dt.time(8, 42), dt.time(9, 57, 42), dt.time(1, 15, 42)
 FRONT = [3303, "MC08", "D-1", "S1", "P1", 0, 129, None, None, 1000]
 
@@ -121,3 +121,59 @@ def test_repair_frame_repairs_a_copy_and_reports_each_row():
 
 def test_repair_frame_needs_every_header_it_uses():
     assert lr.repair_frame(pd.DataFrame([[1, 2]], columns=["a", "b"])) is None
+
+
+# ----------------------------------------------------------------------------- which day a run that crosses midnight is dated by
+CROSSING_START, CROSSING_END = "21.04.25   11:27:26 pm", "22.04.25   09:25:08 am"
+
+
+def crossing(date=None):
+    row = normal(date)
+    row[P["Start"]], row[P["End"]] = CROSSING_START, CROSSING_END
+    return row
+
+
+def test_a_run_inside_one_day_is_dated_without_any_rule():
+    outcome = lr.repair_row(left_shifted(), LAYOUT, fill_date=True)
+    assert outcome.values[LAYOUT.date] == dt.datetime(2025, 4, 22) and outcome.date == "filled"
+    assert outcome.day_basis.startswith("same day")
+
+
+def test_a_run_that_crosses_midnight_is_left_for_review_when_nothing_proves_the_rule():
+    outcome = lr.repair_row(crossing(), LAYOUT, fill_date=True)
+    assert outcome.date == "review" and outcome.values[LAYOUT.date] is None
+    assert "not confirmed" in outcome.day_basis and "no row that crosses midnight has a date yet" in outcome.day_basis
+    weak = lr.DateRule((29, 29))                                   # perfect, but too few examples
+    assert lr.repair_row(crossing(), LAYOUT, fill_date=True, date_rule=weak).date == "review"
+
+
+def test_a_run_that_crosses_midnight_takes_its_end_day_when_the_file_proves_it():
+    rule = lr.DateRule((1084, 1069))
+    outcome = lr.repair_row(crossing(), LAYOUT, fill_date=True, date_rule=rule)
+    assert outcome.date == "filled" and outcome.values[LAYOUT.date] == dt.datetime(2025, 4, 22)
+    assert "1,069 of 1,084" in outcome.day_basis and "98.6%" in outcome.day_basis
+
+
+@pytest.mark.parametrize("dated, by_end, confirmed", [(29, 29, False), (30, 30, True), (50, 49, True), (50, 48, False), (100, 97, False),
+                                                      (1084, 1069, True), (0, 0, False)])
+def test_the_rule_needs_enough_dated_runs_and_a_high_agreement(dated, by_end, confirmed):
+    assert lr.DateRule((dated, by_end)).crossing_confirmed is confirmed
+
+
+def test_the_rule_is_learned_from_the_dated_runs_that_cross_midnight_only():
+    rows = ([crossing(dt.datetime(2025, 4, 22))] * 3 + [crossing(dt.datetime(2025, 4, 21))]          # 3 of 4 by End day
+            + [normal(dt.datetime(2025, 4, 22))] * 5                                                  # same-day runs say nothing about crossing
+            + [crossing()])                                                                           # no date yet: not evidence
+    assert lr.learn_date_rule(rows, LAYOUT).crossing == (4, 3)
+
+
+def test_a_number_in_the_date_cell_of_a_run_left_for_review_stays_where_it_is():
+    outcome = lr.repair_row(crossing(date=10865), LAYOUT, fill_date=True)
+    assert outcome.date == "review" and outcome.values[LAYOUT.date] == 10865 and outcome.values[LAYOUT.date + 1] is None
+
+
+def test_an_unreadable_start_cannot_be_called_a_same_day_run():
+    row = normal()
+    row[P["Start"]] = "not a date"
+    assert lr.repair_row(row, LAYOUT, fill_date=True).date == "review"
+    assert lr.repair_row(row, LAYOUT, fill_date=True, date_rule=lr.DateRule((100, 100))).date == "filled"

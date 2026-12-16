@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 
 from calculate.situazione import find_price_anomalies, price_issue
-from gui.tree_fit import TableModel, debounced, fit_columns
 from gui.tabs.overview_tab import build_critical_delivery_colors
+from gui.tree_fit import TableModel, debounced, fit_columns
 
 
 @pytest.fixture()
@@ -173,6 +173,26 @@ def test_the_stretch_follows_a_window_resize(root):
     assert sum(int(tree.column(c, "width")) for c in ("a", "b")) > small + 300
 
 
+def test_refitting_columns_updates_widths_and_reuses_the_resize_binding(root):
+    columns = ["name", "value"]
+    tree = ttk.Treeview(root, columns=columns, show="headings")
+    for column in columns:
+        tree.heading(column, text=column)
+    tree.pack(fill="both", expand=True)
+    root.geometry("900x250")
+    fit_columns(tree, columns, [("A", "1")])
+    _pump(root, 0.3)
+    first_binding = tree.bind("<Configure>")
+
+    natural = fit_columns(tree, columns, [("A much longer customer name", "9.5%")])
+    _pump(root, 0.2)
+
+    assert tree.bind("<Configure>") == first_binding
+    assert natural["name"] > 70
+    assert all(str(tree.column(column, "anchor")) == "center" for column in columns)
+    assert sum(int(tree.column(column, "width")) for column in columns) >= tree.winfo_width() - 10
+
+
 def test_a_wide_heading_widens_a_column_of_short_values(root):
     tree = ttk.Treeview(root, columns=["c"], show="headings")
     tree.heading("c", text="A rather long column heading text")
@@ -219,6 +239,7 @@ def test_ticket_window_fits_columns_and_searches(root):
     entry.insert(0, "med")
     assert _pump_until(root, lambda: [tree.item(i, "values")[0] for i in tree.get_children()] == ["MED"])
     assert [tree.item(i, "values")[0] for i in tree.get_children()] == ["MED"]
+    window.destroy()
     window.destroy()
 
 

@@ -231,23 +231,23 @@ def sample_insights():
         index=["MC04", "MC11"])
     months = pd.DataFrame({"runs": [260, 79], "kg": [1.0e5, 3.0e4], "redye_share": [0.07, 0.038], "alarms_per_run": [17.0, 18.6],
                            "median_over_min": [-40.0, float("nan")]}, index=["2026-09", "2026-10"])
-    customers = pd.DataFrame({"runs": [138], "kg": [16276.0], "redye_share": [0.27]}, index=["EL KAMAL"])
-    customer_monthly = pd.DataFrame(
-        {"runs": [138], "kg": [16276.0], "redye_share": [0.27]},
-        index=pd.MultiIndex.from_tuples([("2026-09", "EL KAMAL")], names=["month", "customer"]),
-    )
-    machine_monthly = pd.DataFrame(
-        {"runs": [300, 12], "kg": [210000.0, 90.0], "redye_share": [0.04, 0.0],
-         "median_over_min": [-282.0, float("nan")], "median_theo_min": [879.0, float("nan")],
-         "over_pct": [-32.1, float("nan")]},
-        index=pd.MultiIndex.from_tuples([("2026-09", "MC04"), ("2026-09", "MC11")],
-                                         names=["month", "machine"]),
-    )
+    customers = pd.DataFrame({"runs": [452, 3419], "kg": [60845.0, 368079.0], "redye_share": [0.095, 0.061]}, index=["EL KAMAL", "MED"])
+    machine_columns = ["runs", "kg", "avg_kg", "runs_with_times", "median_over_min", "median_theo_min", "alarms_per_run",
+                       "manual_per_run", "redye_share", "over_pct", "water_per_kg", "water_excluded"]
+    machines_by_month = pd.DataFrame(
+        [[200, 140000.0, 700.0, 150, -280.0, 879.0, 14.0, 5.0, 0.03, -32.0, 75.0, 0],
+         [100, 73597.0, 735.0, 80, -285.0, 880.0, 14.2, 5.1, 0.02, -32.0, 76.0, 0],
+         [12, 90.0, 7.5, 0, float("nan"), float("nan"), 2.0, 1.0, 0.0, float("nan"), 80.0, 0]],
+        index=pd.MultiIndex.from_tuples([("2026-09", "MC04"), ("2026-10", "MC04"), ("2026-09", "MC11")], names=["month", "machine"]),
+        columns=machine_columns)
+    customers_by_month = pd.DataFrame(
+        {"runs": [30, 200, 150], "kg": [3000.0, 20000.0, 15000.0], "redye_share": [0.30, 0.05, 0.04]},
+        index=pd.MultiIndex.from_tuples([("2026-09", "EL KAMAL"), ("2026-09", "MED"), ("2026-10", "MED")], names=["month", "customer"]))
     return ProductionInsights(first_start=pd.Timestamp("2025-02-02"), last_start=pd.Timestamp("2026-10-06"), runs_total=6475,
-                              runs_used=6475, runs_excluded=0, runs_repaired=799, runs_with_times=6473, runs_time_rebuilt=1122, runs_blind_bath=2,
+                              runs_used=6475, runs_excluded=0, runs_repaired=799, runs_with_times=6473, runs_time_rebuilt=1122, runs_blind_bath=2, water_rows_excluded=85,
                               redye_signals={"Ordine starts with L": 54, "Codice ends in RI/AR/AY": 330}, machines=machines, months=months,
-                              customers=customers, customers_all=customers, customer_monthly=customer_monthly,
-                              machine_monthly=machine_monthly)
+                              customers=customers, machines_by_month=machines_by_month, customers_by_month=customers_by_month,
+                              customer_monthly=customers_by_month)
 
 
 def rows_of(tree):
@@ -261,39 +261,15 @@ def test_the_production_page_shows_machines_months_and_customers(root):
     tab.start()
     assert pump(root, lambda: tab.report is not None)
     machines = rows_of(tab.machine_tree)
-    assert machines == [("MC04", "300", "210,000", "-282", "-32%", "4.0%"),
-                        ("MC11", "12", "90", "", "", "0.0%")]
-    assert rows_of(tab.month_tree)[1][:2] == ("2026-10", "79")
-    assert rows_of(tab.customer_tree) == [("EL KAMAL", "138", "16,276", "27.0%")]
+    assert machines[0][:2] == ("MC04", "300") and machines[0][4] == "-282" and machines[0][5] == "-32%"
+    assert machines[1][4] == "" and machines[1][5] == ""                      # no times for MC11: blank, not "nan"
+    assert rows_of(tab.month_tree)[0][0] == "All months" and rows_of(tab.month_tree)[2][:2] == ("2026-10", "79")
+    assert rows_of(tab.customer_tree)[0] == ("EL KAMAL", "452", "60,845", "9.5%")
     note = tab.production_note.get()
     assert "6,475 runs from 02/02/2025 to 06/10/2026" in note and "799 rows with misplaced cells were realigned first" in note
     assert "1,122 empty Actual times were rebuilt" in note and "Ordine starts with L (54)" in note and "2 blind baths (T.C)" in note
-    assert "left out" not in note and "months the machines logged" not in note
-
-
-def test_selecting_a_month_hides_zero_production_customers_but_keeps_machine_zeroes(root):
-    result = report(SAMPLE[0])
-    result.insights = sample_insights()
-    tab = make_tab(root, result)
-    tab.start()
-    assert pump(root, lambda: tab.report is not None)
-    october = next(item for item in tab.month_tree.get_children()
-                   if tab.month_tree.set(item, "month") == "2026-10")
-    tab.month_tree.selection_set(october)
-    tab.month_tree.event_generate("<<TreeviewSelect>>")
-    root.update()
-    assert rows_of(tab.customer_tree) == []
-    assert rows_of(tab.machine_tree) == [("MC04", "0", "0", "", "", "0.0%"),
-                                          ("MC11", "0", "0", "", "", "0.0%")]
-
-
-def test_production_treeview_heading_sorts_numbers_and_dates(root):
-    tab = make_tab(root, report(SAMPLE[0]))
-    tab._fill_production(sample_insights())
-    tab.month_tree._production_sort_methods["runs"]("runs")
-    assert [tab.month_tree.set(item, "runs") for item in tab.month_tree.get_children()] == ["79", "260"]
-    tab.month_tree._production_sort_methods["runs"]("runs")
-    assert [tab.month_tree.set(item, "runs") for item in tab.month_tree.get_children()] == ["260", "79"]
+    assert "85 runs have no valid weight or water consumption and are left out of Water / kg" in note
+    assert "months the machines logged" not in note
 
 
 def test_the_production_page_says_so_when_there_are_no_figures(root):
@@ -328,10 +304,20 @@ def test_export_adds_machine_month_and_customer_sheets(root, tmp_path, monkeypat
     monkeypatch.setattr(module.messagebox, "showinfo", lambda *a, **k: None)
     tab.export()
     book = openpyxl.load_workbook(target)
-    assert book.sheetnames == ["Findings", "Machines", "Months", "Customers"]
+    assert book.sheetnames == ["Findings", "Machines", "Months", "Customers", "Machines by month", "Customers by month"]
     machines = list(book["Machines"].iter_rows(values_only=True))
     assert machines[0][0] == "Machine" and machines[1][0] == "MC04" and machines[1][1] == 300
     assert machines[2][machines[0].index("median_over_min")] is None                 # NaN is an empty cell
+    machine_sheet = book["Machines"]
+    machine_headers = [cell.value for cell in machine_sheet[1]]
+    assert type(machine_sheet.cell(2, machine_headers.index("runs") + 1).value) is int
+    redye_cell = machine_sheet.cell(2, machine_headers.index("redye_share") + 1)
+    over_cell = machine_sheet.cell(2, machine_headers.index("over_pct") + 1)
+    assert redye_cell.value == pytest.approx(0.04) and redye_cell.number_format == "0.0%"
+    assert over_cell.value == pytest.approx(-32.1) and over_cell.number_format == '0.0"%"'
+    monthly = list(book["Machines by month"].iter_rows(values_only=True))
+    assert monthly[0][:3] == ("Month", "Machine", "runs") and monthly[1][:3] == ("2026-09", "MC04", 200)
+    assert list(book["Customers by month"].iter_rows(values_only=True))[1][:2] == ("2026-09", "EL KAMAL")
     assert book["Findings"].auto_filter.ref == book["Findings"].dimensions
     assert book["Findings"].freeze_panes == "A2"
     assert book["Months"].sheet_view.showGridLines is False
@@ -364,6 +350,23 @@ def test_the_extract_button_follows_the_selection(root):
     assert state_of(tab.extract_button) == "disabled"
 
 
+def test_extract_preserves_numeric_types_and_percentage_values(tmp_path):
+    finding = Finding(
+        check="decision.example", area="Production", severity=Severity.MEDIUM,
+        title="Example percentages", detail="Details", action="Review",
+        items=({"Runs": 3, "vs theoretical (%)": -32, "redye_share": 0.095, "Displayed percent": "9.5%"},),
+    )
+    target = tmp_path / "percentages.xlsx"
+    module.write_finding_workbook(finding, None, target)
+    sheet = openpyxl.load_workbook(target)["Items"]
+    values = {sheet.cell(1, column).value: sheet.cell(2, column) for column in range(1, sheet.max_column + 1)}
+
+    assert type(values["Runs"].value) is int and values["Runs"].value == 3
+    assert values["vs theoretical (%)"].value == -32 and values["vs theoretical (%)"].number_format == '0"%"'
+    assert values["redye_share"].value == pytest.approx(0.095) and values["redye_share"].number_format == "0.0%"
+    assert values["Displayed percent"].value == "9.5%" and values["Displayed percent"].data_type == "s"
+
+
 def test_the_extract_writes_every_row_of_the_selected_problem_with_the_fix(root, tmp_path, monkeypatch):
     tab = make_tab(root, report(finding_with_items(12), SAMPLE[1]))
     tab.severity_filter.set("All")
@@ -377,14 +380,18 @@ def test_the_extract_writes_every_row_of_the_selected_problem_with_the_fix(root,
     monkeypatch.setattr(module.filedialog, "asksaveasfilename", lambda **k: asked.update(k) or str(target))
     monkeypatch.setattr(module.messagebox, "showinfo", lambda *a, **k: shown.append(a))
     tab.extract_button._on_click()
-    rows = list(openpyxl.load_workbook(target)["Items"].iter_rows(values_only=True))
+    book = openpyxl.load_workbook(target)
+    sheet = book["Items"]
+    rows = list(sheet.iter_rows(values_only=True))
     assert len(rows) == 13 and rows[0] == ("Excel row", "Detail", "Suggested fix") and rows[-1][0] == 21
     assert {r[2] for r in rows[1:]} == {"Delete the repeated rows"} and "12 rows" in shown[0][1]
     assert asked["initialfile"].startswith("listini_duplicate_rows_") and asked["initialfile"].endswith(".xlsx")
-    extract = openpyxl.load_workbook(target)
-    assert extract["Items"].sheet_view.showGridLines is False
-    assert extract["Items"].auto_filter.ref == extract["Items"].dimensions
-    assert extract["Items"]["A2"].fill.fgColor.rgb.endswith("F1F5F9")
+    problem = book["Problem"]
+    assert problem.sheet_view.showGridLines is False
+    assert problem["A1"].fill.fgColor.rgb.endswith("E8EEF5")
+    assert sheet.freeze_panes == "A2" and sheet.sheet_view.showGridLines is False
+    assert sheet.auto_filter.ref == sheet.dimensions
+    assert sheet["A1"].fill.fgColor.rgb.endswith("16324F") and sheet["A2"].fill.fgColor.rgb.endswith("F1F5F9")
 
 
 def test_a_cancelled_extract_writes_nothing_and_a_failed_one_is_shown(root, tmp_path, monkeypatch):
@@ -407,3 +414,208 @@ def test_the_evidence_heading_points_to_the_extract_when_there_is_more_than_the_
     tab.start()
     assert pump(root, lambda: tab.report is not None)
     assert "first 5 of 12" in tab.detail.get("1.0", "end") and "Extract this problem to Excel" in tab.detail.get("1.0", "end")
+
+
+# --------------------------------------------------------------------- Production: the month table drives the other two
+def production_tab(root):
+    result = report(SAMPLE[0])
+    result.insights = sample_insights()
+    tab = make_tab(root, result)
+    tab.start()
+    assert pump(root, lambda: tab.report is not None)
+    return tab
+
+
+def test_production_treeviews_center_columns_and_fill_their_frames(root):
+    root.geometry("1500x900")
+    tab = production_tab(root)
+    tab.pages.select(1)
+    trees = (tab.month_tree, tab.machine_tree, tab.customer_tree)
+    assert pump(root, lambda: all(tree.winfo_width() > 100 for tree in trees))
+
+    for tree in trees:
+        columns = list(tree["columns"])
+        assert all(str(tree.column(column, "anchor")) == "center" for column in columns)
+        assert sum(int(tree.column(column, "width")) for column in columns) >= tree.winfo_width() - 10
+
+
+def month_item(tab, label):
+    return next(i for i, key in tab._month_keys.items() if key == label)
+
+
+def select_month(root, tab, label):
+    tab.month_tree.selection_set(month_item(tab, label))
+    root.update()
+
+
+def names(tree, column=0):
+    return [tree.item(i, "values")[column] for i in tree.get_children()]
+
+
+def test_the_month_table_starts_with_the_whole_period_pinned_and_shows_it_by_default(root):
+    tab = production_tab(root)
+    assert names(tab.month_tree) == ["All months", "2026-09", "2026-10"]
+    assert tab.month_tree.selection() == (month_item(tab, "All months"),)
+    assert names(tab.machine_tree) == ["MC04", "MC11"] and rows_of(tab.machine_tree)[0][1] == "300"
+    assert "all months" in tab.machine_title.get() and "all months" in tab.customer_title.get()
+
+
+def test_choosing_a_month_shows_that_months_machines_and_customers(root):
+    tab = production_tab(root)
+    select_month(root, tab, "2026-10")
+    machines = {row[0]: row for row in rows_of(tab.machine_tree)}
+    assert machines["MC04"][1] == "100" and machines["MC04"][2] == "73,597" and machines["MC04"][8] == "2.0%"
+    customers = {row[0]: row for row in rows_of(tab.customer_tree)}
+    assert customers["MED"][1:] == ("150", "15,000", "4.0%")
+    assert "2026-10" in tab.machine_title.get() and "2026-10" in tab.customer_title.get()
+    assert "customers with production in this month" in tab.customer_title.get()
+
+
+def test_only_machines_without_monthly_runs_are_listed_with_zeros_and_greyed(root):
+    tab = production_tab(root)
+    select_month(root, tab, "2026-10")
+    machines = {tab.machine_tree.item(i, "values")[0]: i for i in tab.machine_tree.get_children()}
+    assert set(machines) == {"MC04", "MC11"}                                          # MC11 did not run in October
+    assert tab.machine_tree.item(machines["MC11"], "values") == ("MC11", "0", "0", "0", "0", "0%", "0.0", "0.0", "0.0%", "0")
+    assert "idle" in tab.machine_tree.item(machines["MC11"], "tags") and "idle" not in tab.machine_tree.item(machines["MC04"], "tags")
+    assert names(tab.customer_tree) == ["MED"]
+
+
+def test_customers_of_a_month_are_ordered_by_their_re_dye_share(root):
+    tab = production_tab(root)
+    select_month(root, tab, "2026-09")
+    assert names(tab.customer_tree) == ["EL KAMAL", "MED"]                           # 30% before 5%
+    select_month(root, tab, "2026-10")
+    assert names(tab.customer_tree) == ["MED"]
+
+
+def test_a_customer_with_one_run_is_shown_in_that_month(root):
+    import pandas as pd
+
+    tab = production_tab(root)
+    one_run = pd.DataFrame(
+        {"runs": [1], "kg": [80.0], "redye_share": [0.0]},
+        index=pd.MultiIndex.from_tuples([("2026-10", "TINY")], names=["month", "customer"]),
+    )
+    tab._insights.customer_monthly = pd.concat([tab._insights.customer_monthly, one_run])
+    select_month(root, tab, "2026-10")
+    customers = {row[0]: row for row in rows_of(tab.customer_tree)}
+    assert customers["TINY"] == ("TINY", "1", "80", "0.0%")
+    assert "EL KAMAL" not in customers
+
+
+def test_going_back_to_all_months_restores_the_whole_period(root):
+    tab = production_tab(root)
+    select_month(root, tab, "2026-10")
+    select_month(root, tab, "All months")
+    assert rows_of(tab.machine_tree)[0][1] == "300" and names(tab.customer_tree) == ["EL KAMAL", "MED"]
+
+
+# --------------------------------------------------------------------- every table sorts by its column titles
+def click_title(root, tree, column):
+    root.tk.call(tree.heading(column, "command"))                                      # the same call a click on the title makes
+    root.update()
+
+
+def test_clicking_a_title_sorts_numbers_as_numbers_and_a_second_click_reverses(root):
+    tab = production_tab(root)
+    select_month(root, tab, "2026-09")
+    click_title(root, tab.machine_tree, "runs")
+    assert names(tab.machine_tree) == ["MC11", "MC04"]                                 # 12 before 200
+    click_title(root, tab.machine_tree, "runs")
+    assert names(tab.machine_tree) == ["MC04", "MC11"]
+    click_title(root, tab.machine_tree, "machine")
+    assert names(tab.machine_tree) == ["MC04", "MC11"]
+    click_title(root, tab.machine_tree, "machine")
+    assert names(tab.machine_tree) == ["MC11", "MC04"]
+
+
+def test_numbers_with_commas_percent_and_signs_sort_by_value_and_empty_cells_are_always_last(root):
+    key = DataAnalysisTab.sort_key
+    assert sorted(["1,234", "300", "29%", "-282", "+5", "9"], key=key) == ["-282", "+5", "9", "29%", "300", "1,234"]
+    assert key("abc") > key("999999") and key("Abc") == key("aBC")
+    tab = production_tab(root)
+    select_month(root, tab, "2026-09")
+    click_title(root, tab.machine_tree, "over")                                        # MC11 has no median: its cell is empty
+    assert names(tab.machine_tree) == ["MC04", "MC11"]
+    click_title(root, tab.machine_tree, "over")
+    assert names(tab.machine_tree) == ["MC04", "MC11"]                                 # still last when reversed
+
+
+def test_the_whole_period_row_stays_on_top_when_the_month_table_is_sorted(root):
+    tab = production_tab(root)
+    click_title(root, tab.month_tree, "runs")
+    assert names(tab.month_tree) == ["All months", "2026-10", "2026-09"]               # 79 before 260, the pinned row first
+    click_title(root, tab.month_tree, "runs")
+    assert names(tab.month_tree) == ["All months", "2026-09", "2026-10"]
+
+
+def test_a_sort_is_kept_when_another_month_is_chosen(root):
+    tab = production_tab(root)
+    click_title(root, tab.machine_tree, "runs")                                        # fewest runs first: MC11 before MC04
+    select_month(root, tab, "2026-09")
+    assert names(tab.machine_tree) == ["MC11", "MC04"]
+    select_month(root, tab, "2026-10")
+    assert names(tab.machine_tree) == ["MC11", "MC04"] and tab.machine_tree._sorted == ("runs", False)   # MC11 idle: 0 runs
+
+
+def test_the_sorted_column_shows_an_arrow(root):
+    tab = production_tab(root)
+    click_title(root, tab.machine_tree, "runs")
+    assert tab.machine_tree.heading("runs", "text").endswith("\u25b2") and not tab.machine_tree.heading("kg", "text").endswith(("\u25b2", "\u25bc"))
+    click_title(root, tab.machine_tree, "runs")
+    assert tab.machine_tree.heading("runs", "text").endswith("\u25bc")
+    click_title(root, tab.machine_tree, "kg")
+    assert not tab.machine_tree.heading("runs", "text").endswith(("\u25b2", "\u25bc"))
+
+
+def test_the_findings_list_sorts_by_severity_rank_and_by_count(root):
+    tab = make_tab(root, report(*SAMPLE))
+    tab.start()
+    assert pump(root, lambda: tab.report is not None)
+    tab.severity_filter.set("All")
+    root.update()
+    click_title(root, tab.tree, "severity")
+    assert [tab.tree.set(i, "severity") for i in tab.tree.get_children()] == ["Info", "Low", "Medium", "High"]
+    click_title(root, tab.tree, "severity")
+    assert [tab.tree.set(i, "severity") for i in tab.tree.get_children()] == ["High", "Medium", "Low", "Info"]
+    click_title(root, tab.tree, "count")
+    assert [int(tab.tree.set(i, "count") or 0) for i in tab.tree.get_children()] == sorted(
+        [int(tab.tree.set(i, "count") or 0) for i in tab.tree.get_children()])
+
+
+def test_a_filter_change_keeps_the_findings_sort(root):
+    tab = make_tab(root, report(*SAMPLE))
+    tab.start()
+    assert pump(root, lambda: tab.report is not None)
+    tab.severity_filter.set("All")
+    root.update()
+    click_title(root, tab.tree, "finding")
+    tab.severity_filter.set("Medium and above")
+    root.update()
+    assert titles(tab) == sorted(titles(tab), key=str.casefold)
+
+
+# --------------------------------------------------------------------- colours
+def test_each_table_has_its_own_pair_of_alternating_row_colours(root):
+    tab = production_tab(root)
+    colours = [(str(tree.tag_configure("even", "background")), str(tree.tag_configure("odd", "background")))
+               for tree in (tab.month_tree, tab.machine_tree, tab.customer_tree)]
+    assert len(set(colours)) == 3 and all(a != b and a and b for a, b in colours)
+    rows = tab.machine_tree.get_children()
+    assert "even" in tab.machine_tree.item(rows[0], "tags") and "odd" in tab.machine_tree.item(rows[1], "tags")
+
+
+def test_the_stripes_follow_the_rows_after_a_sort(root):
+    tab = production_tab(root)
+    click_title(root, tab.machine_tree, "runs")
+    parities = ["even" if "even" in tab.machine_tree.item(i, "tags") else "odd" for i in tab.machine_tree.get_children()]
+    assert parities == ["even", "odd"]
+
+
+def test_an_empty_page_has_nothing_in_the_linked_tables_and_no_error(root):
+    tab = make_tab(root, report(SAMPLE[0]))
+    tab.start()
+    assert pump(root, lambda: tab.report is not None)
+    assert rows_of(tab.month_tree) == [] and rows_of(tab.machine_tree) == [] and rows_of(tab.customer_tree) == []
+    tab._on_month_selected()

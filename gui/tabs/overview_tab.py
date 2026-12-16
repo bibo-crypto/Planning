@@ -12,9 +12,6 @@ in memory — nothing new to upload. Current sources:
                                                    marked as shipped
                                                    (no Data Uscita yet, i.e.
                                                    no exit document made)
-  • Magazino Filato (magazino_tab.magazino_summary) — columns articolo,
-    partita, mag_rocche, mag_peso. articolo prefix identifies the client
-    family (G130 = Elvy, G170 = Kamal) since Magazino has no Cliente column.
   • Prezzi (prezzi_tab._validation_issues) — Listini validation notices,
     shown separately from price anomalies calculated from Situazione Generale.
 
@@ -431,24 +428,26 @@ def _delivery_due_within_days(delivery_dates: pd.Series, days: int, today=None) 
     return dates.notna() & dates.ge(start) & dates.le(end)
 
 
-def build_critical_delivery_colors(df: pd.DataFrame, today=None, soon_days: int = DELIVERY_ALERT_DAYS) -> pd.DataFrame:
-    """Build the concise critical-colour list used by the Overview.
-
-    This uses the same delivery-date choice as the existing dashboard:
-    calculated delivery_date for Elvy and consegna for other clients.
-    Overdue and near-due colours are kept together, with an explicit status.
-    """
+def build_critical_delivery_colors(
+    df: pd.DataFrame, today=None, soon_days: int = DELIVERY_ALERT_DAYS,
+) -> pd.DataFrame:
+    """Build the concise list of overdue and near-due colours with remaining quantity."""
+    columns = [
+        "cliente", "codice", "colore", "ordine", "riga", "rocche", "delivery_date",
+        "days_to_delivery", "fase_produzione", "bagno", "mc", "critical_status",
+    ]
     if df is None or df.empty:
-        return pd.DataFrame(columns=[
-            "cliente", "codice", "colore", "ordine", "riga", "rocche", "delivery_date",
-            "days_to_delivery", "fase_produzione", "bagno", "mc", "critical_status",
-        ])
+        return pd.DataFrame(columns=columns)
     frame = df.copy()
     is_elvy = frame.get("cliente", pd.Series("", index=frame.index)).astype(str).str.upper().isin(
         {"ELVY", "3009", "3009.0"}
     )
-    derived = pd.to_datetime(frame.get("delivery_date", pd.Series(index=frame.index)), format="mixed", errors="coerce")
-    original = pd.to_datetime(frame.get("consegna", pd.Series(index=frame.index)), format="mixed", errors="coerce")
+    derived = pd.to_datetime(
+        frame.get("delivery_date", pd.Series(index=frame.index)), format="mixed", errors="coerce"
+    )
+    original = pd.to_datetime(
+        frame.get("consegna", pd.Series(index=frame.index)), format="mixed", errors="coerce"
+    )
     due = original.where(~is_elvy, derived)
     today_ts = pd.Timestamp.now().normalize() if today is None else pd.Timestamp(today).normalize()
     status = frame.get("new_comment", pd.Series("", index=frame.index)).fillna("").astype(str).str.strip().str.casefold()
@@ -458,22 +457,13 @@ def build_critical_delivery_colors(df: pd.DataFrame, today=None, soon_days: int 
     not_shipped = ~status.eq("spedita") & exit_date.isna()
     remaining = frame.get("rocche", pd.Series(index=frame.index)).map(parse_number)
     has_remaining = remaining.notna() & remaining.gt(0)
-    mask = (
-        due.notna()
-        & due.le(today_ts + pd.Timedelta(days=soon_days))
-        & not_shipped
-        & has_remaining
-    )
+    mask = due.notna() & due.le(today_ts + pd.Timedelta(days=soon_days)) & not_shipped & has_remaining
     result = frame.loc[mask].copy()
     if result.empty:
-        return pd.DataFrame(columns=[
-            "cliente", "codice", "colore", "ordine", "riga", "rocche", "delivery_date",
-            "days_to_delivery", "fase_produzione", "bagno", "mc", "critical_status",
-        ])
+        return pd.DataFrame(columns=columns)
     result["days_to_delivery"] = (due.loc[mask] - today_ts).dt.days
     result["delivery_date"] = due.loc[mask].dt.strftime("%d/%m/%Y")
     result["rocche"] = remaining.loc[mask]
-
     result["fase_produzione"] = result.get(
         "new_comment", pd.Series("", index=result.index)
     ).fillna("").astype(str).str.strip()
@@ -837,18 +827,16 @@ class OverviewTab(ttk.Frame):
         if not force and self._data_signature == signature:
             return
         df = getattr(self.situazione_tab, "current_df", None)
-        magazino = getattr(self.magazino_tab, "magazino_summary", None)
         df = df.copy() if isinstance(df, pd.DataFrame) else pd.DataFrame()
-        magazino = magazino.copy() if isinstance(magazino, pd.DataFrame) else pd.DataFrame()
-        self._render(df, magazino)
+        self._render(df)
         self._data_signature = signature
         self._lbl_updated.config(text=f"Ultimo aggiornamento: {pd.Timestamp.now():%Y-%m-%d %H:%M:%S}")
 
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
-    def _render(self, df: pd.DataFrame, magazino: pd.DataFrame) -> None:
-        """Rebuild the dashboard from the Situazione and Magazino data.
+    def _render(self, df: pd.DataFrame) -> None:
+        """Rebuild the dashboard from the Situazione data.
 
         Computes the groups behind each card (shortages marked PG-X, Q.C delays,
         delivery delays, Elvy colours, price errors, price changes ...) and draws the
@@ -938,46 +926,35 @@ class OverviewTab(ttk.Frame):
             - today
         ).dt.days
         critical_df = build_critical_delivery_colors(df, today=today)
-        total_yarn_kg = (
-            magazino["mag_peso"].sum() if not magazino.empty and "mag_peso" in magazino else 0.0
-        )
-
         totale_cols = ["cliente", "articolo", "titolo", "codice", "colore", "partita", "rocche",
                        "mc", "cq", "bagno", "new_comment", "delivery_date"]
         self._add_card(0, "📋 Totale partite", f"{len(df):,}",
                         on_click=lambda: self._open_data_ticket("Totale partite", df, totale_cols, "totale_partite.xlsx"))
-        critical_cols = ["cliente", "codice", "colore", "ordine", "riga", "rocche", "delivery_date", "days_to_delivery",
-                         "fase_produzione", "bagno", "mc", "critical_status"]
-        late_count = int((critical_df["critical_status"] == "LATE").sum()) if not critical_df.empty else 0
-        self._add_card(1, "🔴 Colori critici", f"{len(critical_df):,}",
-                        alert=late_count == 0 and len(critical_df) > 0, danger=late_count > 0,
-                        on_click=lambda: self._open_data_ticket("Colori critici vicino/scaduti alla consegna",
-                                                                critical_df, critical_cols, "colori_critici_consegna.xlsx"))
         ready_cols = ["cliente", "codice", "colore", "titolo", "prezzo", "prezzo_lisini", "partita", "rocche", "mc", "bagno"]
-        self._add_card(2, "📦 Pronte da spedire", str(n_ready_colors),
+        self._add_card(1, "📦 Pronte da spedire", str(n_ready_colors),
                         on_click=lambda: self._open_data_ticket("Colori pronti da spedire (senza uscita)", ready_df, ready_cols, "colori_pronti.xlsx"))
         shortage_cols = ["cliente", "codice", "colore", "titolo", "ordine", "riga", "partita", "rocche", "comment", "raw_yarn_match"]
-        self._add_card(3, "⚠️ In attesa di filato", str(n_shortage_colors),
+        self._add_card(2, "⚠️ In attesa di filato", str(n_shortage_colors),
                         on_click=lambda: self._open_data_ticket("Colori in attesa di filato", shortage_df, shortage_cols, "colori_filato_mancante.xlsx"))
         check_cols = ["cliente", "codice", "colore", "titolo", "partita", "bagno", "rocche", "days_in_qc", "new_comment"]
-        self._add_card(4, "⚠️ In Q.C", f"{len(check_df):,}", alert=True,
+        self._add_card(3, "⚠️ In Q.C", f"{len(check_df):,}", alert=True,
                         on_click=lambda: self._open_data_ticket("In Q.C (tinti, in attesa di controllo qualità / fattura)", check_df, check_cols, "colori_in_qc.xlsx"))
         delivery_cols = ["cliente", "codice", "colore", "titolo", "partita", "rocche", "delivery_date", "days_to_delivery", "new_comment"]
-        self._add_card(5, "📅 Ritardo Consegna", f"{len(delivery_df):,}", alert=True,
+        self._add_card(4, "📅 Ritardo Consegna", f"{len(delivery_df):,}", alert=True,
                         on_click=lambda: self._open_data_ticket(f"Ritardo consegna / entro {DELIVERY_ALERT_DAYS} giorni (C.Q = OO)", delivery_df, delivery_cols, "ordini_urgenti_consegna.xlsx"))
         elvy_cols = ["articolo", "titolo", "codice", "colore", "prezzo", "ordine", "riga", "data",
                      "partita", "rocche", "mc", "comment", "cq", "bagno", "new_comment",
                      "delivery_date", "days_to_delivery"]
-        self._add_card(6, "🎨 Elvy: totale colori", f"{elvy_total_colors:,}",
+        self._add_card(5, "🎨 Elvy: totale colori", f"{elvy_total_colors:,}",
                         on_click=lambda: self._open_data_ticket("Tutti i colori Elvy", elvy_df, elvy_cols, "colori_elvy.xlsx"))
-        self._add_card(7, f"📅 Elvy: entro {DELIVERY_ALERT_DAYS} giorni", f"{elvy_due_colors:,}", alert=elvy_due_colors > 0,
+        self._add_card(6, f"📅 Elvy: entro {DELIVERY_ALERT_DAYS} giorni", f"{elvy_due_colors:,}", alert=elvy_due_colors > 0,
                         on_click=lambda: self._open_data_ticket(f"Elvy: consegna entro {DELIVERY_ALERT_DAYS} giorni", elvy_due_df, elvy_cols, "elvy_entro_giorni.xlsx"))
 
         price_change_df = self._price_change_df()
         price_anomalies_df, price_problem_colors = price_error_card(df)
         price_anomalies_cols = ["cliente", "articolo", "codice", "colore", "prezzo", "prezzo_lisini", "ordine", "riga", "partita_colore", "bagno", "mc", "issue"]
         self._add_card(
-            8, "💲 Errori Prezzo — colori", str(price_problem_colors),
+            7, "💲 Errori Prezzo — colori", str(price_problem_colors),
             alert=price_problem_colors > 0,
             on_click=lambda: self._open_data_ticket(
                 "Errori Prezzo (Situazione Generale)", price_anomalies_df,
@@ -986,9 +963,22 @@ class OverviewTab(ttk.Frame):
         )
         price_change_cols = ["CLARTICOLO", "CLCOLORE", "CLDESCR", "CATEGORY", "old_price", "new_price", "pct_change", "changed_on", "issue"]
         self._add_card(
-            9, "⚠ Price Changes", f"{len(price_change_df):,}",
+            8, "⚠ Price Changes", f"{len(price_change_df):,}",
             alert=len(price_change_df) > 0, danger=len(price_change_df) > 0,
             on_click=lambda: self._open_data_ticket("Price Changes (Listini)", price_change_df, price_change_cols, "price_changes.xlsx"),
+        )
+        critical_cols = [
+            "cliente", "codice", "colore", "ordine", "riga", "rocche", "delivery_date",
+            "days_to_delivery", "fase_produzione", "bagno", "mc", "critical_status",
+        ]
+        late_count = int((critical_df["critical_status"] == "LATE").sum()) if not critical_df.empty else 0
+        self._add_card(
+            9, "🔴 Colori critici", f"{len(critical_df):,}",
+            alert=late_count == 0 and len(critical_df) > 0, danger=late_count > 0,
+            on_click=lambda: self._open_data_ticket(
+                "Colori critici vicino/scaduti alla consegna",
+                critical_df, critical_cols, "colori_critici_consegna.xlsx",
+            ),
         )
 
         self._add_machine_summary(df)

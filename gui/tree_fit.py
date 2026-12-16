@@ -100,30 +100,38 @@ def fit_columns(
         width = max(heading_font.measure(header) + HEADING_PADDING, text_width)
         widths[column] = max(min_width, min(max_width, width))
 
-    def apply(available: int = 0) -> None:
-        """Set the column widths: the natural ones, plus an equal share of any spare width."""
-        total = sum(widths.values())
-        extra = max(0, available - total) if (fill and columns) else 0
-        base, remainder = divmod(extra, len(columns) or 1)
-        for position, column in enumerate(columns):
-            width = widths[column] + base + (1 if position < remainder else 0)
-            tree.column(
-                column, width=width, minwidth=min(widths[column], min_width),
-                stretch=bool(fill), anchor="center",
-            )
+    state = getattr(tree, "_fit_columns_state", None)
+    if state is None:
+        state = {"last_applied": 0, "resize_bound": False}
+        tree._fit_columns_state = state
 
-    apply()
-    if fill and columns:
-        last_applied = [0]
+        def apply(available: int) -> None:
+            """Set natural widths, then share any spare width equally."""
+            current_widths = state["widths"]
+            current_columns = state["columns"]
+            extra = max(0, available - sum(current_widths.values())) if state["fill"] else 0
+            base, remainder = divmod(extra, len(current_columns) or 1)
+            for position, column in enumerate(current_columns):
+                width = current_widths[column] + base + (1 if position < remainder else 0)
+                tree.column(
+                    column, width=width, minwidth=min(current_widths[column], state["min_width"]),
+                    stretch=bool(state["fill"]), anchor="center",
+                )
+            state["last_applied"] = available
 
+        state["apply"] = apply
+
+    state.update(widths=widths, columns=list(columns), fill=fill, min_width=min_width)
+    current_width = max(0, int(tree.winfo_width()) - 4) if fill else 0
+    state["apply"](current_width)
+    if fill and columns and not state["resize_bound"]:
         def on_resize(event: tk.Event) -> None:
-            # the visible table width: the widget width minus the vertical scrollbar's share
             available = max(0, int(event.width) - 4)
-            if abs(available - last_applied[0]) > 2:
-                last_applied[0] = available
-                apply(available)
+            if abs(available - state["last_applied"]) > 2:
+                state["apply"](available)
 
         tree.bind("<Configure>", on_resize, add="+")
+        state["resize_bound"] = True
     return widths
 
 

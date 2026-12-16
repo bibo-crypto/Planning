@@ -248,6 +248,16 @@ class SettimanaTab(ttk.Frame):
             logger.info("DFM imported into SQLite: %s", counts)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not update shared DFM reference: %s", exc, exc_info=True)
+            # The import is all-or-nothing: record an error upload (never ok) and show it on the DFM row.
+            msg = f"DFM import failed: {exc}"
+            try:
+                from utility import situazione_db as _db
+                _db.save_upload("dfm", Path(path).name, 0, "error", msg, file_path=str(path))
+            except Exception as _ignored:  # noqa: BLE001
+                logger.debug("situazione_settimana_tab._save_shared_dfm: ignored %r", _ignored)
+            row = self.source_rows.get("dfm")
+            if row is not None:
+                post_to_ui(self, lambda: row.set_status(False, f"❌ {msg}") if row.winfo_exists() else None)
 
     def sync_shared_prod(self):
         """Load the Produzione file selected in either page from the shared cache."""
@@ -270,6 +280,8 @@ class SettimanaTab(ttk.Frame):
     def _save_shared_prod(self, path):
         try:
             save_prod_cache(Path(path))
+            from calculate.analysis import production_store
+            production_store.refresh_from_file(path)      # the Data Analysis copy of the figures (never raises)
             save_source("data_prod", path)
             save_source("produzione", path)
             self._shared_prod_path = str(Path(path))

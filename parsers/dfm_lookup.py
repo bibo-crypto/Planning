@@ -243,6 +243,16 @@ def _entries_frame(entries: list[dict[str, str]]) -> pd.DataFrame:
     return pd.DataFrame(list(entries or []))
 
 
+def _remove_legacy_cache_file(prefix: str) -> None:
+    """Remove the legacy JSON cache of *prefix* so SQLite is the one persistence authority."""
+    try:
+        legacy = _cache_file_for(prefix)
+        if legacy.exists():
+            legacy.unlink()
+    except OSError as exc:
+        logger.warning("Could not remove legacy DFM cache (%s): %s", prefix, exc)
+
+
 def save_dfm_workbook(
     source_path: Path,
     source_name: str | None = None,
@@ -255,19 +265,34 @@ def save_dfm_workbook(
     single read of the file. Empty prefixes are saved as empty snapshots too,
     so an upload with no rows for a customer cannot resurrect an older snapshot.
     """
+    global _ACTIVE_DFM_PAIRS
     source_path = Path(source_path)
     source_name = source_name or source_path.name
     reference = build_dfm_reference(source_path, prefixes)
-    counts: dict[str, int] = {}
+    counts: dict[str, int] = {prefix: len(reference.entries.get(prefix, [])) for prefix in prefixes}
+    from utility import situazione_db as db
+    db.init_db()
+    # Every prefix snapshot and the Articolo/Colore pairs are saved in ONE transaction: all of them or none.
+    # A failure is raised to the caller (nothing was stored and the in-memory caches stay as they were), so an
+    # upload can never end half-saved with the prefixes out of step with the pairs.
+    ordered_pairs = sorted(reference.pairs)
+    snapshots = [(_dfm_snapshot_name(p), _entries_frame(reference.entries.get(p, [])), source_path) for p in prefixes]
+    snapshots.append((_PAIRS_SNAPSHOT, pd.DataFrame(ordered_pairs, columns=["articolo", "coloredfm"]), source_path))
+    db.save_frame_caches(snapshots)
+    # Committed: only now refresh the in-memory copies and drop the legacy JSON caches.
+    loaded_at = datetime.now().isoformat(timespec="seconds")
     for prefix in prefixes:
-        entries = reference.entries.get(prefix, [])
-        save_dfm_cache(entries, source_name, source_path, prefix=prefix, invalidate_others=False)
-        counts[prefix] = len(entries)
-    save_dfm_pairs(reference.pairs, source_path)
+        _ACTIVE_DFM_CACHE[prefix] = {
+            "source_file": source_name,
+            "source_path": str(source_path),
+            "loaded_at": loaded_at,
+            "entries": list(reference.entries.get(prefix, [])),
+        }
+        _remove_legacy_cache_file(prefix)
+    _ACTIVE_DFM_PAIRS = set(ordered_pairs)
     # One explicit workbook upload is one logical source. Store its metadata
     # after all snapshots are committed.
     try:
-        from utility import situazione_db as db
         db.save_upload(
             "dfm", source_name, sum(counts.values()), "ok",
             f"DFM imported: {counts}", file_path=str(source_path),
@@ -366,13 +391,7 @@ def save_dfm_cache(
         changed = bool(db.save_frame_cache(_dfm_snapshot_name(prefix), _entries_frame(entries), source_path=source_path))
     except Exception as exc:
         logger.warning("Could not persist DFM snapshot for %s: %s", prefix, exc, exc_info=True)
-    # Remove legacy JSON caches so there is one persistence authority.
-    try:
-        legacy = _cache_file_for(prefix)
-        if legacy.exists():
-            legacy.unlink()
-    except OSError as exc:
-        logger.warning("Could not remove legacy DFM cache (%s): %s", prefix, exc)
+    _remove_legacy_cache_file(prefix)
     return changed
 
 

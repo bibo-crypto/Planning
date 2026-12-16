@@ -88,7 +88,33 @@ def test_customers_with_few_runs_are_not_listed(tmp_path):
     assert list(result.customers.index) == ["BIG"]
 
 
-def test_month_specific_customer_and_machine_frames_keep_full_entities(tmp_path):
+@pytest.mark.parametrize(("name", "expected"), [
+    ("ALBINI", "MED"),
+    ("ALBINI-PROVA", "MED"),
+    ("Albini (Factory)", "MED"),
+    ("MY MED-PROVA", "MED"),
+    ("EL KAMAL - LETTER 9", "EL KAMAL"),
+    ("EL KAMAL-(LETTER 78)", "EL KAMAL"),
+    ("EL KAMAL (LETTER 108)", "EL KAMAL"),
+    ("AL- KAMAL", "EL KAMAL"),
+    ("ELKAMAL", "EL KAMAL"),
+    ("SHARABATI-EXTRA", "SHARABATI"),
+    ("EXTRA SHARABATI", "SHARABATI"),
+    ("EXTRA-ELVY-NEW", "ELVY"),
+    ("ENVA TEST", "ENVA"),
+    (" ICA ", "ICA"),
+    ("-X", "-X"),
+    ("A-B-C", "A"),
+    ("NAGA-X", "NAGA"),
+    ("NAGATEX", "NAGA"),
+    ("NAGATEX-TEST", "NAGA"),
+    ("NAGA", "NAGA"),
+])
+def test_known_customer_name_variants_are_grouped(name, expected):
+    assert insights.customer_group(name) == expected
+
+
+def test_month_specific_customer_and_machine_frames_keep_active_entities(tmp_path):
     rows = ([run("MC01", customer="BIG", start=dt.datetime(2026, 9, 10, 8, 0)) for _ in range(4)]
             + [run("MC02", customer="OTHER", start=dt.datetime(2026, 10, 10, 8, 0)) for _ in range(3)])
     result = build(tmp_path, rows)
@@ -98,12 +124,49 @@ def test_month_specific_customer_and_machine_frames_keep_full_entities(tmp_path)
     assert {"median_over_min", "median_theo_min", "over_pct"} <= set(result.machine_monthly.columns)
 
 
-def test_machine_month_view_retains_median_time_difference_and_theoretical_percentage(tmp_path):
+def test_machine_month_view_retains_time_difference_and_theoretical_percentage(tmp_path):
     result = build(tmp_path, [run("MC01", over=-60, theo=600)])
     row = result.machine_monthly.loc[("2026-05", "MC01")]
     assert row["median_over_min"] == -60
     assert row["median_theo_min"] == 600
     assert row["over_pct"] == pytest.approx(-10)
+
+
+def test_monthly_customer_rows_include_one_run_customers_and_merge_albini_into_med(tmp_path):
+    september = dt.datetime(2026, 9, 3, 8, 0)
+    october = dt.datetime(2026, 10, 3, 8, 0)
+    rows = [run("MC01", customer="MED", start=september) for _ in range(30)]
+    rows += [run("MC01", customer="ALBINI", start=october), run("MC01", customer="TINY", start=october)]
+    result = build(tmp_path, rows)
+
+    assert result.customers.loc["MED", "runs"] == 31
+    assert list(result.customers_all.index) == ["MED", "TINY"]
+    assert list(result.customer_monthly.index) == [
+        ("2026-09", "MED"),
+        ("2026-10", "MED"),
+        ("2026-10", "TINY"),
+    ]
+    assert list(result.customers_by_month.index) == [("2026-09", "MED"), ("2026-10", "MED")]
+    assert result.machine_monthly.equals(result.machines_by_month)
+
+
+def test_known_customer_variants_are_merged_in_monthly_and_full_views(tmp_path):
+    rows = ([run("MC01", customer="EL KAMAL (LETTER 108)", start=dt.datetime(2026, 9, 10, 8, 0)) for _ in range(10)]
+            + [run("MC02", customer="AL- KAMAL", start=dt.datetime(2026, 10, 10, 8, 0)) for _ in range(10)]
+            + [run("MC01", customer="MED-PROVA", start=dt.datetime(2026, 9, 10, 8, 0)) for _ in range(12)]
+            + [run("MC02", customer="ALBINI (EXTRA)", start=dt.datetime(2026, 10, 10, 8, 0)) for _ in range(12)])
+    result = build(tmp_path, rows)
+    assert result.customers_all.loc["EL KAMAL", "runs"] == 20
+    assert result.customers_all.loc["MED", "runs"] == 24
+    assert set(result.customer_monthly.index.get_level_values("customer")) == {"EL KAMAL", "MED"}
+
+
+def test_naga_and_nagatex_production_are_grouped_as_one_customer(tmp_path):
+    rows = [run("MC01", customer="NAGA") for _ in range(12)]
+    rows.extend(run("MC01", customer="NAGATEX") for _ in range(13))
+    result = build(tmp_path, rows)
+    assert list(result.customers_all.index) == ["NAGA"]
+    assert result.customers_all.loc["NAGA", "runs"] == 25
 
 
 def test_a_file_without_the_needed_columns_gives_no_figures(tmp_path):
@@ -212,12 +275,7 @@ def test_a_machine_with_a_high_redye_share_is_flagged(tmp_path):
 # ----------------------------------------------------------------------------- customers = the name before the first "-"
 @pytest.mark.parametrize("cliente, customer", [
     ("MED-ETON AB", "MED"), ("MED-FAST TRACK", "MED"), ("EL KAMAL-LETTER 100", "EL KAMAL"), ("EL KAMAL-(LETTER 78)", "EL KAMAL"),
-    ("EL KAMAL - LETTER 9", "EL KAMAL"), ("ELVY", "ELVY"), (" ICA ", "ICA"), ("-X", "-X"), ("A-B-C", "A"),
-    ("ALBINI-PROVA", "MED"), ("Albini (Factory)", "MED"), ("MY MED-PROVA", "MED"),
-    ("EL KAMAL (LETTER 108)", "EL KAMAL"), ("AL- KAMAL", "EL KAMAL"), ("ELKAMAL", "EL KAMAL"),
-    ("SHARABATI-EXTRA", "SHARABATI"), ("EXTRA SHARABATI", "SHARABATI"),
-    ("EXTRA-ELVY-NEW", "ELVY"), ("ENVA TEST", "ENVA"), ("NAGA-X", "NAGA"),
-    ("NAGATEX", "NAGA"), ("NAGATEX-TEST", "NAGA")])
+    ("EL KAMAL - LETTER 9", "EL KAMAL"), ("ELVY", "ELVY"), (" ICA ", "ICA"), ("-X", "-X"), ("A-B-C", "A")])
 def test_a_customer_is_the_name_before_the_first_dash(cliente, customer):
     assert insights.customer_group(cliente) == customer
 
@@ -231,25 +289,6 @@ def test_the_names_of_one_customer_are_added_up_before_the_minimum_runs_is_appli
     assert result.customers.loc["MED", "runs"] == 34 and result.customers.loc["MED", "redye_share"] == pytest.approx(6 / 34)
 
 
-def test_known_customer_name_variants_are_merged_in_monthly_and_full_views(tmp_path):
-    rows = ([run("MC01", customer="EL KAMAL (LETTER 108)", start=dt.datetime(2026, 9, 10, 8, 0)) for _ in range(10)]
-            + [run("MC02", customer="AL- KAMAL", start=dt.datetime(2026, 10, 10, 8, 0)) for _ in range(10)]
-            + [run("MC01", customer="MED-PROVA", start=dt.datetime(2026, 9, 10, 8, 0)) for _ in range(12)]
-            + [run("MC02", customer="ALBINI (EXTRA)", start=dt.datetime(2026, 10, 10, 8, 0)) for _ in range(12)])
-    result = build(tmp_path, rows)
-    assert result.customers_all.loc["EL KAMAL", "runs"] == 20
-    assert result.customers_all.loc["MED", "runs"] == 24
-    assert set(result.customer_monthly.index.get_level_values("customer")) == {"EL KAMAL", "MED"}
-
-
-def test_naga_and_nagatex_production_are_grouped_as_one_customer(tmp_path):
-    rows = [run("MC01", customer="NAGA") for _ in range(12)]
-    rows.extend(run("MC01", customer="NAGATEX") for _ in range(13))
-    result = build(tmp_path, rows)
-    assert list(result.customers_all.index) == ["NAGA"]
-    assert result.customers_all.loc["NAGA", "runs"] == 25
-
-
 def test_a_customer_written_in_two_cases_is_one_customer_spelled_the_usual_way(tmp_path):
     rows = [run("MC01", customer="MED-A") for _ in range(15)] + [run("MC01", customer="Med-B") for _ in range(6)] + [run("MC01", customer="MED") for _ in range(10)]
     assert list(build(tmp_path, rows).customers.index) == ["MED"]               # 31 runs together only if the cases are merged
@@ -260,3 +299,76 @@ def test_a_customer_split_into_small_names_is_flagged_when_the_whole_customer_re
             + [run("MC01", customer="REDYER-B", redye=True) for _ in range(20)])      # neither name has 30 runs on its own
     found = rules.rule_redye_customers(build(tmp_path, rows), SETTINGS)
     assert found and "REDYER" in found[0].title and found[0].examples[0].startswith("REDYER: 100% of 40 runs")
+
+
+# ----------------------------------------------------------------------------- water per kg: only runs with both numbers
+def test_runs_without_a_valid_weight_or_water_are_left_out_of_both_sides_of_the_ratio(tmp_path):
+    rows = [run("MC01", kg=100, water_per_kg=80),                   # 8,000 water for 100 kg
+            run("MC01", kg=100, water_per_kg=0),                    # a weight but no water: out of the denominator too
+            run("MC01", kg=0, water_per_kg=80),                     # water but no weight: out of the numerator too
+            run("MC01", kg=100, water_per_kg=80)]
+    rows[2][HEADER.index("Consume acqua")] = 5000
+    rows.append(run("MC01", kg=100, water_per_kg=80))
+    rows[-1][HEADER.index("Consume acqua")] = None                  # water not written at all
+    result = build(tmp_path, rows)
+    assert result.machines.loc["MC01", "water_per_kg"] == pytest.approx(80)             # (8,000 + 8,000) / (100 + 100)
+    assert result.machines.loc["MC01", "water_excluded"] == 3 and result.water_rows_excluded == 3
+    assert result.plant["water_per_kg"] == pytest.approx(80)
+
+
+def test_a_machine_with_no_valid_water_has_no_ratio_and_is_not_judged(tmp_path):
+    rows = fleet(water_per_kg=80) + [run("DRY", water_per_kg=0) for _ in range(40)]
+    result = build(tmp_path, rows)
+    assert pd.isna(result.machines.loc["DRY", "water_per_kg"]) and result.machines.loc["DRY", "water_excluded"] == 40
+    assert rules.rule_water(result, SETTINGS) == []
+
+
+def test_the_water_decision_says_how_many_runs_were_left_out(tmp_path):
+    rows = (fleet(kg=100, water_per_kg=80) + [run("WET", kg=20, water_per_kg=300) for _ in range(40)]
+            + [run("LIGHT", kg=5, water_per_kg=80) for _ in range(40)] + [run("MC01", water_per_kg=0) for _ in range(3)])
+    found = rules.rule_water(build(tmp_path, rows), SETTINGS)
+    assert "3 runs without a valid weight or water consumption are left out of the water figures." in found[0].detail
+
+
+# ----------------------------------------------------------------------------- the same figures month by month
+def two_month_rows():
+    jan, feb = dt.datetime(2026, 1, 10, 8, 0), dt.datetime(2026, 2, 10, 8, 0)
+    return ([run("MC01", kg=100, customer="MED-A", start=jan, redye=(i < 2)) for i in range(10)]
+            + [run("MC01", kg=200, customer="MED-B", start=feb) for _ in range(20)]
+            + [run("MC02", kg=50, customer="ELVY", start=jan) for _ in range(5)]
+            + [run("MC02", kg=70, customer="ELVY", start=feb) for _ in range(25)])
+
+
+def test_every_machine_and_customer_has_its_figures_for_each_month_it_ran(tmp_path):
+    result = build(tmp_path, two_month_rows())
+    by_month = result.machines_by_month
+    assert set(by_month.index) == {("2026-01", "MC01"), ("2026-01", "MC02"), ("2026-02", "MC01"), ("2026-02", "MC02")}
+    assert by_month.loc[("2026-01", "MC01"), "runs"] == 10 and by_month.loc[("2026-01", "MC01"), "kg"] == 1000
+    assert by_month.loc[("2026-01", "MC01"), "redye_share"] == pytest.approx(0.2) and by_month.loc[("2026-02", "MC01"), "redye_share"] == 0
+    assert by_month.loc[("2026-02", "MC02"), "avg_kg"] == 70
+    customers = result.customers_by_month
+    assert customers.loc[("2026-01", "MED"), "runs"] == 10 and customers.loc[("2026-02", "MED"), "runs"] == 20
+    assert customers.loc[("2026-02", "ELVY"), "kg"] == 25 * 70
+
+
+def test_the_monthly_figures_add_up_to_the_overall_figures(tmp_path):
+    result = build(tmp_path, two_month_rows())
+    sums = result.machines_by_month.groupby(level="machine")[["runs", "kg"]].sum()
+    assert sums.loc["MC01", "runs"] == result.machines.loc["MC01", "runs"] == 30
+    assert sums.loc["MC02", "kg"] == result.machines.loc["MC02", "kg"]
+    assert result.customers_by_month.groupby(level="customer")["runs"].sum().to_dict() == result.customers["runs"].to_dict()
+
+
+def test_a_customer_below_the_minimum_runs_overall_has_no_monthly_rows_and_a_month_without_a_run_has_none(tmp_path):
+    rows = two_month_rows() + [run("MC01", customer="TINY", start=dt.datetime(2026, 1, 12, 8, 0)) for _ in range(3)]
+    result = build(tmp_path, rows)
+    assert "TINY" not in result.customers.index and "TINY" not in result.customers_by_month.index.get_level_values("customer")
+    assert ("2026-01", "MED") in result.customers_by_month.index and ("2026-03", "MED") not in result.customers_by_month.index
+
+
+def test_runs_without_a_start_are_in_the_overall_figures_but_in_no_month(tmp_path):
+    rows = two_month_rows()
+    rows.append(run("MC01", kg=999, customer="MED-A", start=dt.datetime(2026, 1, 11, 8, 0)))
+    rows[-1][HEADER.index("Start")] = "not a date"
+    result = build(tmp_path, rows)
+    assert result.machines.loc["MC01", "runs"] == 31 and result.machines_by_month.loc[("2026-01", "MC01"), "runs"] == 10
