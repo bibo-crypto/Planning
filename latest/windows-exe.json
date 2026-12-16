@@ -1,10 +1,10 @@
 {
   "workflow": "windows-exe",
   "conclusion": "success",
-  "sha": "1b9c803",
+  "sha": "4bc79be",
   "branch": "claude-data-analysis",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/49642986407",
-  "written": "2026-12-15 20:46 UTC",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/49923089692",
+  "written": "2026-12-16 22:41 UTC",
   "jobs": [
     {
       "name": "build-and-smoke-test",
