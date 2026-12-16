@@ -1,15 +1,15 @@
-# tests — FAILURE
+# tests — SUCCESS
 
-- commit: `1b9c803` on `claude-data-analysis` — Improve production analysis and Excel exports
-- run: https://github.com/bibo-crypto/Planning/actions/runs/49642986515
-- event: push   |   report written: 2026-12-15 20:49 UTC
+- commit: `4bc79be` on `claude-data-analysis` — Merge data analysis and SQLite sync improvements
+- run: https://github.com/bibo-crypto/Planning/actions/runs/49923089647
+- event: push   |   report written: 2026-12-16 22:46 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.14) | failure | Run pytest and write JUnit XML |
-| pytest (3.12) | failure | Run pytest and write JUnit XML |
+| pytest (3.14) | success | - |
+| pytest (3.12) | success | - |
 
 ## pytest
 
