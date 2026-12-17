@@ -1,9 +1,9 @@
 {
   "workflow": "windows-exe",
   "conclusion": "success",
-  "sha": "4ada600",
-  "branch": "claude-data-analysis",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/50169147630",
+  "sha": "8288ff9",
+  "branch": "main",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/50169175562",
   "written": "2026-12-17 22:09 UTC",
   "jobs": [
     {
