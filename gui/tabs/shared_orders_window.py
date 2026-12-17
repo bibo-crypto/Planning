@@ -319,12 +319,13 @@ class SharedOrdersWindowMixin:
         search_bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
         search_bar.columnconfigure(1, weight=1)
         ttk.Label(search_bar, text="🔎 Search:").grid(row=0, column=0, sticky="w")
-        search_var = tk.StringVar()
+        search_var = tk.StringVar(master=window)
+        partita_gg_var = tk.StringVar(master=window)
+        window._shared_order_variables = (search_var, partita_gg_var)
         search_entry = ttk.Entry(search_bar, textvariable=search_var)
         search_entry.grid(row=0, column=1, sticky="ew", padx=(8, 8))
         ttk.Button(search_bar, text="Clear", width=10, command=lambda: search_var.set("")).grid(row=0, column=2, sticky="e")
         ttk.Label(search_bar, text="Partita GG:").grid(row=0, column=3, sticky="w", padx=(18, 4))
-        partita_gg_var = tk.StringVar()
         ttk.Entry(search_bar, textvariable=partita_gg_var, width=14).grid(row=0, column=4, sticky="w")
         ttk.Button(search_bar, text="SAVE", width=10, command=lambda: save_pg_x()).grid(row=0, column=5, sticky="e", padx=(6, 0))
         ttk.Button(
@@ -476,7 +477,7 @@ class SharedOrdersWindowMixin:
             )
             entries = {}
             partita_var = tk.StringVar(master=editor)
-            print_var = tk.BooleanVar(value=str(record.print_flag or "").strip().casefold() in {"1", "yes", "si", "true", "☑"})
+            print_var = tk.BooleanVar(master=editor, value=str(record.print_flag or "").strip().casefold() in {"1", "yes", "si", "true", "☑"})
             machine_choices = tuple(str(machine) for machine in range(3, 13))
             for row_idx, (label, value) in enumerate(fields, start=1):
                 ttk.Label(form, text=f"{label}:").grid(row=row_idx, column=0, sticky="w", pady=5)
@@ -497,7 +498,8 @@ class SharedOrdersWindowMixin:
             status_row += 1
             expected_raw = str(record.article or "").strip().upper()
             expected_raw = raw_articolo_for(expected_raw)
-            availability_var = tk.StringVar(value=f"Expected raw article: {expected_raw} — loading Magazino...")
+            availability_var = tk.StringVar(master=editor, value=f"Expected raw article: {expected_raw} — loading Magazino...")
+            editor._shared_order_variables = (partita_var, print_var, availability_var)
             availability_label = ttk.Label(form, textvariable=availability_var, foreground="#666666", wraplength=340)
             availability_label.grid(row=status_row, column=0, columnspan=2, sticky="w", pady=(2, 4))
             stock_by_partita = {}

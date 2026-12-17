@@ -669,6 +669,10 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
                 extra_pages=[("Data Elvy", self._build_elvy_tab)],
             )
 
+        def make_data_analysis(parent):
+            from gui.tabs.data_analysis_tab import DataAnalysisTab
+            return DataAnalysisTab(parent, open_page=self._open_page_by_name)
+
         def lazy_page(parent_book, text, builder):
             placeholder = ttk.Frame(parent_book)
             parent_book.add(placeholder, text=text)
@@ -800,6 +804,16 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
                 ph,
                 lambda parent: make_master_data(parent),
                 "_master_data_tab",
+            ),
+        )
+
+        lazy_page(
+            notebook,
+            "Data Analysis",
+            lambda ph: build_into(
+                ph,
+                lambda parent: make_data_analysis(parent),
+                "_data_analysis_tab",
             ),
         )
 
@@ -943,6 +957,38 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
             marks["database"] - marks["start"], marks["tab_imports"] - marks["database"],
             marks["end"] - marks["tab_imports"], marks["end"] - marks["start"],
         )
+
+    def _open_page_by_name(self, name: str) -> bool:
+        """Select the page called *name*, opening the notebooks around it (nested pages included).
+
+        Returns False when no page has that name.  Used by Data Analysis to jump to the page a finding is about.
+        """
+        wanted = str(name).strip().casefold()
+
+        def search(widget) -> list[tuple[ttk.Notebook, str]] | None:
+            if isinstance(widget, ttk.Notebook):
+                for tab_id in widget.tabs():
+                    if str(widget.tab(tab_id, "text")).strip().casefold() == wanted:
+                        return [(widget, tab_id)]
+                    try:
+                        inner = search(widget.nametowidget(tab_id))
+                    except (KeyError, tk.TclError):
+                        inner = None
+                    if inner:
+                        return [(widget, tab_id)] + inner
+                return None
+            for child in widget.winfo_children():
+                found = search(child)
+                if found:
+                    return found
+            return None
+
+        path = search(self)
+        if not path:
+            return False
+        for book, tab_id in path:
+            book.select(tab_id)
+        return True
 
     def _focus_page_text_input(self, notebook: ttk.Notebook) -> None:
         """Place the caret in the first editable input on the active page."""

@@ -7,7 +7,7 @@ from typing import Callable
 _log = logging.getLogger(__name__)
 
 _DEFAULT_MACHINE_ROWS = (
-    ("3300", "4", "672"), ("3301", "11", "6"), ("3310", "12", "24"), ("3306", "9", "32"),
+    ("3305", "4", "672"), ("3301", "11", "6"), ("3310", "12", "24"), ("3306", "9", "32"),
     ("3302", "10", "56"), ("3307", "7", "72"), ("3303", "8", "128"),
     ("3308", "5", "192"), ("3304", "6", "384"), ("3309", "3", "672"),
 )
@@ -53,7 +53,7 @@ def _load_machine_rows() -> tuple[tuple[str, str, int], ...]:
             {"code": c, "number": n, "rocche": r} for c, n, r in _DEFAULT_MACHINE_ROWS
         )
     if not any(int(number) == 4 for _code, number, _capacity in rows):
-        rows += (("3300", "4", 672),)
+        rows += (("3305", "4", 672),)
     return rows
 
 

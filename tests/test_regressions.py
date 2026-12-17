@@ -88,7 +88,7 @@ class PlanningRegressionTests(unittest.TestCase):
 
         expected = {
             3: (3309, 672),
-            4: (3300, 672),
+            4: (3305, 672),
             5: (3308, 192),
             6: (3304, 384),
             7: (3307, 72),

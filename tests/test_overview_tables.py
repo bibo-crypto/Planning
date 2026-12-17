@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from calculate.situazione import find_price_anomalies, price_issue
+from gui.tabs.overview_tab import build_critical_delivery_colors
 from gui.tree_fit import TableModel, debounced, fit_columns
 
 
@@ -27,6 +28,16 @@ def _pump(window, seconds=0.4):
         time.sleep(0.01)
 
 
+def _pump_until(window, condition, timeout=3.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        window.update()
+        if condition():
+            return True
+        time.sleep(0.01)
+    return condition()
+
+
 def _find(widget, cls):
     for child in widget.winfo_children():
         if isinstance(child, cls):
@@ -35,6 +46,66 @@ def _find(widget, cls):
         if found:
             return found
     return None
+
+
+def test_critical_delivery_colors_marks_late_and_near_and_keeps_remaining_quantity():
+    frame = pd.DataFrame([
+        {"cliente": "MED", "codice": "R01", "colore": "RED", "ordine": "100", "riga": "1", "rocche": 12,
+         "consegna": "2026-12-10", "delivery_date": "", "new_comment": "in dye",
+         "cq": "OO", "bagno": "B1", "mc": "3301"},
+        {"cliente": "ELVY", "codice": "B02", "colore": "BLUE", "ordine": "101", "riga": "2", "rocche": 8,
+         "consegna": "", "delivery_date": "2026-12-18", "new_comment": "Check",
+         "cq": "OO", "bagno": "B2", "mc": "3302"},
+        {"cliente": "MED", "codice": "G03", "colore": "GREEN", "ordine": "102", "riga": "3", "rocche": 5,
+         "consegna": "2027-01-01", "delivery_date": "", "new_comment": "far",
+         "cq": "OO", "bagno": "B3", "mc": "3303"},
+    ])
+    result = build_critical_delivery_colors(frame, today=pd.Timestamp("2026-12-15"), soon_days=3)
+    assert list(result["colore"]) == ["RED", "BLUE"]
+    assert result.set_index("colore").loc["RED", "critical_status"] == "LATE"
+    assert result.set_index("colore").loc["BLUE", "critical_status"] == "NEAR"
+    assert int(result.set_index("colore").loc["RED", "rocche"]) == 12
+    assert result.set_index("colore").loc["RED", "codice"] == "R01"
+    assert str(result.set_index("colore").loc["RED", "riga"]) == "1"
+    assert result.set_index("colore").loc["RED", "fase_produzione"] == "in dye"
+    assert result.set_index("colore").loc["RED", "bagno"] == "B1"
+    assert result.set_index("colore").loc["RED", "mc"] == "3301"
+
+
+def test_critical_delivery_excludes_shipped_status_and_recorded_exit_date():
+    frame = pd.DataFrame([
+        {"cliente": "MED", "colore": "ACTIVE", "rocche": 4, "consegna": "2026-12-17",
+         "new_comment": "in production", "data_uscita": ""},
+        {"cliente": "MED", "colore": "SHIPPED", "rocche": 5, "consegna": "2026-12-17",
+         "new_comment": "Spedita", "data_uscita": ""},
+        {"cliente": "MED", "colore": "EXITED", "rocche": 6, "consegna": "2026-12-17",
+         "new_comment": "in production", "data_uscita": "2026-12-14"},
+        {"cliente": "MED", "colore": "SPACED", "rocche": 7, "consegna": "2026-12-17",
+         "new_comment": " spedita ", "data_uscita": ""},
+    ])
+    result = build_critical_delivery_colors(frame, today=pd.Timestamp("2026-12-15"), soon_days=3)
+    assert list(result["colore"]) == ["ACTIVE"]
+
+
+def test_critical_delivery_ignores_missing_or_invalid_delivery_dates():
+    frame = pd.DataFrame([
+        {"cliente": "MED", "colore": "MISSING", "rocche": 3, "consegna": None},
+        {"cliente": "MED", "colore": "INVALID", "rocche": 4, "consegna": "not-a-date"},
+        {"cliente": "ELVY", "colore": "ELVY INVALID CALCULATED DATE", "rocche": 5,
+         "consegna": "2026-12-16", "delivery_date": "bad date"},
+    ])
+    result = build_critical_delivery_colors(frame, today=pd.Timestamp("2026-12-15"), soon_days=3)
+    assert result.empty
+
+
+@pytest.mark.parametrize("quantity", [0, None, "", "not-a-number"])
+def test_critical_delivery_omits_rows_without_positive_remaining_quantity(quantity):
+    frame = pd.DataFrame([{
+        "cliente": "MED", "colore": "NO REMAINING QUANTITY", "rocche": quantity,
+        "consegna": "2026-12-17", "new_comment": "in production",
+    }])
+    result = build_critical_delivery_colors(frame, today=pd.Timestamp("2026-12-15"), soon_days=3)
+    assert result.empty
 
 
 # ---------------------------------------------------------------- TableModel
@@ -102,6 +173,26 @@ def test_the_stretch_follows_a_window_resize(root):
     assert sum(int(tree.column(c, "width")) for c in ("a", "b")) > small + 300
 
 
+def test_refitting_columns_updates_widths_and_reuses_the_resize_binding(root):
+    columns = ["name", "value"]
+    tree = ttk.Treeview(root, columns=columns, show="headings")
+    for column in columns:
+        tree.heading(column, text=column)
+    tree.pack(fill="both", expand=True)
+    root.geometry("900x250")
+    fit_columns(tree, columns, [("A", "1")])
+    _pump(root, 0.3)
+    first_binding = tree.bind("<Configure>")
+
+    natural = fit_columns(tree, columns, [("A much longer customer name", "9.5%")])
+    _pump(root, 0.2)
+
+    assert tree.bind("<Configure>") == first_binding
+    assert natural["name"] > 70
+    assert all(str(tree.column(column, "anchor")) == "center" for column in columns)
+    assert sum(int(tree.column(column, "width")) for column in columns) >= tree.winfo_width() - 10
+
+
 def test_a_wide_heading_widens_a_column_of_short_values(root):
     tree = ttk.Treeview(root, columns=["c"], show="headings")
     tree.heading("c", text="A rather long column heading text")
@@ -146,8 +237,9 @@ def test_ticket_window_fits_columns_and_searches(root):
 
     entry = _find(window, ttk.Entry)
     entry.insert(0, "med")
-    _pump(root, 0.5)                                      # debounce, then redraw
+    assert _pump_until(root, lambda: [tree.item(i, "values")[0] for i in tree.get_children()] == ["MED"])
     assert [tree.item(i, "values")[0] for i in tree.get_children()] == ["MED"]
+    window.destroy()
     window.destroy()
 
 

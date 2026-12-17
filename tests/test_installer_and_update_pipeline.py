@@ -242,8 +242,11 @@ def test_stale_health_marker_is_removed_before_new_launch(tmp_path, monkeypatch)
         pid = 123
         returncode = None
         def poll(self): return None
-        def terminate(self): pass
+        def terminate(self): self.returncode = -15
+        def wait(self, timeout=None): return self.returncode
     monkeypatch.setattr(updater_main.subprocess, "Popen", lambda *a, **kw: FakeProcess())
+    monkeypatch.setattr(updater_main, "is_elevated", lambda: False)
+    monkeypatch.setattr(updater_main, "HEALTH_WAIT_SECONDS", 1)
     monkeypatch.setattr(updater_main.time, "sleep", lambda _: None)
     assert not updater_main.launch_and_check(tmp_path / "Planning.exe", tmp_path, health, updater_main.logging.getLogger("test"))
     assert not health.exists()

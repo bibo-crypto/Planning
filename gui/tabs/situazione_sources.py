@@ -29,6 +29,37 @@ SOURCE_BUTTON_NAMES = {
 }
 
 
+def _store_production_analysis(key, path, source_path=None):
+    """After a PRODUZIONE upload, keep the per-run figures of the Data Analysis page in SQLite (never raises).
+
+    Runs right after the main snapshot is saved and BEFORE the upload is recorded as ok.  It is a secondary copy: when it
+    cannot be built the upload still succeeds, the old copy is dropped and the page reads the file instead.
+    """
+    if key != "data_prod":
+        return
+    from calculate.analysis import production_store
+    production_store.refresh_from_file(path, source_path=source_path)
+
+
+def _persist_restored_source(key, result, path):
+    """Store the SQLite snapshot of a source just restored from its file, BEFORE it is recorded as ok.
+
+    ``result`` is the loader's ``(frame, errors)``.  Returns it unchanged when it holds nothing to store (the
+    callers already skip those) or when the snapshot was saved; returns None when saving failed, so the
+    caller must neither show the source as loaded nor write an ``ok`` row in upload_log.
+    """
+    df, errors = result
+    if errors or df is None or df.empty:
+        return result
+    try:
+        db.save_frame_cache(key, df, source_path=str(path))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not save the %s snapshot in SQLite; the restore is not recorded as ok: %s",
+                       key, exc, exc_info=True)
+        return None
+    return result
+
+
 class SituationSourcesMixin:
     """Upload and restore of the source files of the Situazione page (WINCOINT, DFM,
     production data, Copertura, Uscita, Qualita, Codes, Listini ...): reading each
@@ -256,6 +287,9 @@ class SituationSourcesMixin:
                     prod_result = data_loaders.load_data_prod(prod_path)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Could not restore shared Produzione file: %s", exc, exc_info=True)
+                if prod_result is not None:
+                    # Snapshot first (here, off the Tk thread); None = not saved, so no ok is recorded below.
+                    prod_result = _persist_restored_source("data_prod", prod_result, prod_path)
 
             def apply_result():
                 self._shared_syncing = False
@@ -290,10 +324,12 @@ class SituationSourcesMixin:
         if self._other_shared_syncing:
             return
         source_keys = ("copertura", "wincoint", "uscita", "qualita", "articoli", "listini")
+        failed = self._snapshot_failed_paths()
         paths = {}
         for key in source_keys:
             path = source_path(key, existing_only=True)
-            if path and self._shared_source_paths.get(key) != str(path):
+            # A path whose snapshot could not be saved is not retried in a loop; a new path clears the guard.
+            if path and self._shared_source_paths.get(key) != str(path) and failed.get(key) != str(path):
                 paths[key] = path
         if not paths:
             return
@@ -309,7 +345,11 @@ class SituationSourcesMixin:
                         import calculate.prezzi as prezzi_logic
                         result = prezzi_logic.load_prezzi(str(path))
                     else:
-                        result = data_loaders.LOADERS[key][1](str(path))
+                        # Snapshot first: a snapshot that cannot be saved is never recorded as an ok upload.
+                        result = _persist_restored_source(key, data_loaders.LOADERS[key][1](str(path)), path)
+                        if result is None:
+                            failed[key] = str(path)
+                            continue
                     results[key] = (path, result)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Could not restore shared %s file: %s", key, exc)
@@ -338,6 +378,12 @@ class SituationSourcesMixin:
             post_to_ui(self, apply_result)
 
         threading.Thread(target=worker, daemon=True).start()
+    def _snapshot_failed_paths(self):
+        """{source key: path} of restores whose SQLite snapshot could not be saved (kept so they are not retried in a loop)."""
+        if not hasattr(self, "_shared_snapshot_failed"):
+            self._shared_snapshot_failed = {}
+        return self._shared_snapshot_failed
+
     def _save_shared_dfm(self, path):
         """Persist one uploaded DFM workbook for all supported customer prefixes."""
         try:
@@ -348,6 +394,19 @@ class SituationSourcesMixin:
             logger.info("DFM imported into SQLite: %s", counts)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not update shared DFM reference: %s", exc, exc_info=True)
+            self._report_dfm_import_failed(path, exc)
+
+    def _report_dfm_import_failed(self, path, exc):
+        """The DFM import is all-or-nothing: when it fails record an ``error`` upload (never ok) and show it on the DFM row."""
+        msg = f"DFM import failed: {exc}"
+        try:
+            db.save_upload("dfm", Path(path).name, 0, "error", msg, file_path=str(path))
+        except Exception as _ignored:  # noqa: BLE001
+            logger.debug("gui.tabs.situazione_sources._report_dfm_import_failed: ignored %r", _ignored)
+        row = getattr(self, "source_rows", {}).get("dfm")
+        if row is not None:
+            # May run on a worker thread: the widget is only touched on the UI thread.
+            post_to_ui(self, lambda: row.set_status(False, f"❌ {msg}") if row.winfo_exists() else None)
 
     def sync_shared_prod(self):
         """Load the Produzione file selected in either page from the shared cache."""
@@ -364,6 +423,9 @@ class SituationSourcesMixin:
             logger.warning("Could not restore shared Produzione file: %s", exc, exc_info=True)
             return
         if errors or df is None or df.empty:
+            return
+        # Snapshot first; when it cannot be saved nothing is shown as loaded and no ok is recorded.
+        if _persist_restored_source("data_prod", (df, errors), source_path) is None:
             return
 
         self.loaded_frames["data_prod"] = df
@@ -400,6 +462,7 @@ class SituationSourcesMixin:
                 if errors or df is None or df.empty:
                     raise ValueError("; ".join(errors) if errors else "The file is empty after filtering")
                 changed = db.save_frame_cache(key, df, source_path=path)
+                _store_production_analysis(key, path)
                 msg = f"✅ {len(df)} rows - {os.path.basename(path)}"
                 db.save_upload(key, os.path.basename(path), len(df), "ok", msg, file_path=str(path))
                 save_source(key, path)
@@ -573,13 +636,23 @@ class SituationSourcesMixin:
             self.loaded_frames.pop(key, None)
             return
 
-        self.loaded_frames[key] = df
+        # Snapshot first: an upload whose snapshot cannot be saved is an error, never an "ok" upload.
         try:
             changed = db.save_frame_cache(key, df, source_path=display_path)
             if not changed:
                 logger.info("Situazione: %s upload is identical to the SQLite snapshot", key)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not cache %s in SQLite: %s", key, exc, exc_info=True)
+            msg = f"Could not save the data in SQLite: {exc}"
+            self.source_rows[key].set_status(False, f"❌ {msg}")
+            try:
+                db.save_upload(key, os.path.basename(display_path), 0, "error", msg, file_path=str(display_path))
+            except Exception as _ignored:  # noqa: BLE001
+                logger.debug("gui.tabs.situazione_sources._handle_upload: ignored %r", _ignored)
+            self.loaded_frames.pop(key, None)
+            return
+        self.loaded_frames[key] = df
+        _store_production_analysis(key, path, source_path=display_path)
         if key == "copertura":
             self._copertura_revision += 1
         msg = f"✅ {len(df)} rows - {os.path.basename(display_path)}"
