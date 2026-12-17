@@ -1,20 +1,24 @@
 {
   "workflow": "tests",
-  "conclusion": "success",
-  "sha": "4ada600",
-  "branch": "claude-data-analysis",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/50164563403",
-  "written": "2026-12-17 21:49 UTC",
+  "conclusion": "failure",
+  "sha": "680138a",
+  "branch": "v1.4.7",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/50167877754",
+  "written": "2026-12-17 22:06 UTC",
   "jobs": [
     {
       "name": "pytest (3.14)",
-      "conclusion": "success",
-      "failed_steps": []
+      "conclusion": "failure",
+      "failed_steps": [
+        "Run pytest and write JUnit XML"
+      ]
     },
     {
       "name": "pytest (3.12)",
-      "conclusion": "success",
-      "failed_steps": []
+      "conclusion": "failure",
+      "failed_steps": [
+        "Run pytest and write JUnit XML"
+      ]
     }
   ],
   "pytest": {},
