@@ -145,5 +145,5 @@ def test_a_clean_in_place_report_raises_no_layout_finding(tmp_path):
 def test_a_machine_code_written_with_two_names_is_flagged_on_the_odd_rows(tmp_path):
     rows = [row(i) for i in range(1, 8)] + [row(8, machine="MC07")]
     found = checks_files.check_produzione_machine_names(table(tmp_path, rows), SETTINGS)
-    assert found[0].count == 1 and found[0].examples == ("row 9: code 3303 is MC07 here, MC08 in the other rows of that code",)
+    assert found[0].count == 1 and found[0].examples == ("Partita Col P8: code 3303 is MC07 here, MC08 in the other rows of that code",)
     assert checks_files.check_produzione_machine_names(table(tmp_path, rows[:7], "other.xlsx"), SETTINGS) == []

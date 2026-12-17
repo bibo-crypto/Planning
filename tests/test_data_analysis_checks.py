@@ -89,7 +89,7 @@ def test_shifted_production_rows_are_found_with_their_dates(tmp_path):
     assert len(found) == 1
     finding = found[0]
     assert finding.count == 2 and finding.severity is Severity.HIGH          # one of them is from the last 60 days
-    assert "Partita 900" in finding.examples[0] and "01/12/2026" in finding.detail
+    assert "Partita Col 900" in finding.examples[0] and "01/12/2026" in finding.detail
 
 
 def test_old_shifted_rows_are_medium(tmp_path):
@@ -109,6 +109,42 @@ def test_bad_times_and_weights_are_found(tmp_path):
     assert found == {"produzione.end_before_start", "produzione.run_too_long", "produzione.unreadable_times", "produzione.bad_weight"}
 
 
+@pytest.mark.parametrize(
+    ("header", "partite", "expected"),
+    [
+        ("Partita colore", ["10", "11"], "Partita Col 11: Peso = 0"),
+        ("Partia Col", ["10", "10"], "row 3: Peso = 0"),
+        ("Partita Colore", ["10", ""], "row 3: Peso = 0"),
+        ("Partita GG", ["10", "11"], "row 3: Peso = 0"),
+        ("Batch", ["10", "11"], "row 3: Peso = 0"),
+    ],
+)
+def test_row_evidence_uses_only_unique_partita_columns(tmp_path, header, partite, expected):
+    headers = PROD_HEADER.copy()
+    headers[1] = header
+    rows = [headers, prod_row(partite[0]), prod_row(partite[1], peso=0)]
+    finding = checks_files.check_produzione_weight(table(tmp_path, "produzione", rows), SETTINGS)[0]
+
+    assert finding.examples == (expected,)
+    assert finding.items[0]["Excel row"] == 3
+
+
+def test_extract_workbook_keeps_partita_col_and_excel_row(tmp_path):
+    from openpyxl import load_workbook
+
+    from calculate.analysis.extract import write_finding_workbook
+
+    finding = checks_files.check_produzione_weight(
+        table(tmp_path, "produzione", [PROD_HEADER, prod_row("10"), prod_row("11", peso=0)]), SETTINGS
+    )[0]
+    target = tmp_path / "finding.xlsx"
+    write_finding_workbook(finding, None, target)
+
+    sheet = load_workbook(target, data_only=True)["Items"]
+    assert [cell.value for cell in sheet[1]] == ["Excel row", "Partita Col", "Detail", "Suggested fix"]
+    assert [cell.value for cell in sheet[2]][:3] == [3, "11", "Peso = 0"]
+
+
 def test_duplicate_rows_name_the_row_they_repeat(tmp_path):
     rows = [PROD_HEADER, prod_row("1"), prod_row("2"), prod_row("2")]
     found = checks_files.check_duplicate_rows(table(tmp_path, "produzione", rows), SETTINGS)
@@ -124,7 +160,38 @@ def test_dfm_implausible_dates_are_found_but_normal_dates_are_not(tmp_path):
             ["2", "11", "A1", "M", "05/01/2026", "20/01/2026", "30/10/2204"]]
     found = checks_files.check_dfm_dates(table(tmp_path, "dfm", rows), SETTINGS)
     assert ids(found) == {"dfm.implausible_dates.data_cliente"}
-    assert found[0].examples == ("row 3: Disposizione 2, DATA_CLIENTE = 30/10/2204",)
+    assert found[0].examples == ("PARTITADFM 11: Disposizione 2, DATA_CLIENTE = 30/10/2204",)
+    assert found[0].items[0] == {"PARTITADFM": "11", "Detail": "Disposizione 2, DATA_CLIENTE = 30/10/2204"}
+
+
+def test_dfm_warning_uses_row_numbers_when_warned_partita_ids_repeat(tmp_path):
+    rows = [DFM_HEADER,
+            ["2", "11", "A1", "M", "05/01/2026", "20/01/2026", "30/10/2204"],
+            ["3", "11", "A1", "M", "05/01/2026", "20/01/2026", "30/10/2204"]]
+    finding = checks_files.check_dfm_dates(table(tmp_path, "dfm", rows), SETTINGS)[0]
+
+    assert finding.examples == (
+        "row 2: Disposizione 2, DATA_CLIENTE = 30/10/2204",
+        "row 3: Disposizione 3, DATA_CLIENTE = 30/10/2204",
+    )
+    assert all("Excel row" in item for item in finding.items)
+
+
+def test_dfm_extract_uses_partitadfm_without_an_excel_row_column(tmp_path):
+    from openpyxl import load_workbook
+
+    from calculate.analysis.extract import write_finding_workbook
+
+    rows = [DFM_HEADER, ["2", "11", "A1", "M", "05/01/2026", "20/01/2026", "30/10/2204"]]
+    finding = checks_files.check_dfm_dates(table(tmp_path, "dfm", rows), SETTINGS)[0]
+    target = tmp_path / "dfm_finding.xlsx"
+    write_finding_workbook(finding, None, target)
+
+    book = load_workbook(target, data_only=True)
+    items = book["Items"]
+    assert [cell.value for cell in items[1]] == ["PARTITADFM", "Detail", "Suggested fix"]
+    assert [cell.value for cell in items[2]][:2] == ["11", "Disposizione 2, DATA_CLIENTE = 30/10/2204"]
+    assert "Excel row" not in [row[0].value for row in book["Problem"].iter_rows()]
 
 
 LISTINI_HEADER = ["LISTINOLPZ", "ARTICOLOLPZ", "CLARTICOLO", "LIVELLOLPZ", "CLCOLORE", "DATAINIZIOVAL", "DATAFINEVAL", "PREZZOLPZ"]

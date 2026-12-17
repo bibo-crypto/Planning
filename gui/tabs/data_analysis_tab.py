@@ -125,14 +125,15 @@ class DataAnalysisTab(ttk.Frame):
 
     # ------------------------------------------------------------------ production figures
     _MACHINE_COLUMNS = (
-        ("machine", "Machine", 70, "w"), ("runs", "Runs", 55, "e"), ("kg", "Kg", 75, "e"), ("avg_kg", "Kg / run", 65, "e"),
-        ("over", "Median vs theo (min)", 150, "e"), ("pct", "vs theo %", 70, "e"),
-        ("alarms", "Alarms/run", 80, "e"), ("manual", "Manual/run", 80, "e"),
-        ("redye", "Re-dye", 60, "e"), ("water", "Water/kg", 70, "e"))
+        ("machine", "Machine", 70, "w"), ("runs", "Runs", 55, "e"), ("kg", "Kg", 75, "e"),
+        ("manual", "Manual/run", 80, "e"),
+        ("redye", "Re-dye", 60, "e"), ("water", "Water/kg", 70, "e"), ("consume_acqua", "Consume acqua", 105, "e"))
     _MONTH_COLUMNS = (("month", "Month", 85, "w"), ("runs", "Runs", 50, "e"), ("kg", "Kg", 75, "e"),
-                      ("redye", "Re-dye", 60, "e"), ("alarms", "Alarms/run", 80, "e"), ("over", "vs theo (min)", 105, "e"))
+                      ("redye", "Re-dye", 60, "e"), ("water", "Water/kg", 70, "e"),
+                      ("consume_acqua", "Consume acqua", 105, "e"))
     _CUSTOMER_COLUMNS = (("customer", "Customer", 190, "w"), ("runs", "Runs", 55, "e"), ("kg", "Kg", 80, "e"),
-                         ("redye", "Re-dye", 65, "e"))
+                         ("redye", "Re-dye", 65, "e"), ("water", "Water/kg", 70, "e"),
+                         ("consume_acqua", "Consume acqua", 105, "e"))
     ALL_MONTHS = "All months"
     # each table has its own two alternating row colours, and a coloured title bar of the same family
     _PALETTES = {"months": ("#e6f0fb", "#cfe1f7", "#1f4e8c"), "machines": ("#e8f5ea", "#d3ebd7", "#2c6e3a"),
@@ -255,17 +256,16 @@ class DataAnalysisTab(ttk.Frame):
     def _machine_values(self, name: str, row) -> tuple[tuple, bool]:
         """The cells of one machine row; a machine with no run in the period shows zeros (and is greyed)."""
         if row is None:
-            return (name, "0", "0", "0", "0", "0%", "0.0", "0.0", "0.0%", "0"), True
+            return (name, "0", "0", "0.0", "0.0%", "0", "0"), True
         num = self._num
-        pct = num(row.over_pct, "+.0f") + ("%" if row.over_pct == row.over_pct else "")
-        return (name, f"{int(row.runs):,}", num(row.kg, ",.0f"), num(row.avg_kg, ".0f"), num(row.median_over_min, "+.0f"), pct,
-                num(row.alarms_per_run, ".1f"), num(row.manual_per_run, ".1f"), num(row.redye_share, ".1%"),
-                num(row.water_per_kg, ".0f")), False
+        return (name, f"{int(row.runs):,}", num(row.kg, ",.0f"), num(row.manual_per_run, ".1f"),
+                num(row.redye_share, ".1%"), num(row.water_per_kg, ".0f"), num(row.consume_acqua, ",.0f")), False
 
     def _customer_values(self, name: str, row) -> tuple[tuple, bool]:
         if row is None:
-            return (name, "0", "0", "0.0%"), True
-        return (name, f"{int(row.runs):,}", self._num(row.kg, ",.0f"), self._num(row.redye_share, ".1%")), False
+            return (name, "0", "0", "0.0%", "0", "0"), True
+        return (name, f"{int(row.runs):,}", self._num(row.kg, ",.0f"), self._num(row.redye_share, ".1%"),
+                self._num(row.water_per_kg, ".0f"), self._num(row.consume_acqua, ",.0f")), False
 
     def _fill_production(self, insights, origin: str = "") -> None:
         for tree in (self.machine_tree, self.month_tree, self.customer_tree):
@@ -298,6 +298,8 @@ class DataAnalysisTab(ttk.Frame):
                          + (f". {insights.runs_blind_bath} blind baths (T.C) are not counted." if insights.runs_blind_bath else "."))
         if insights.water_rows_excluded:
             notes.append(f"{insights.water_rows_excluded:,} runs have no valid weight or water consumption and are left out of Water / kg.")
+        if insights.water_rows_imputed:
+            notes.append(f"{insights.water_rows_imputed:,} zero Consume acqua values were filled using the median for the same machine and Codice.")
         notes.append("Negative time = faster than theoretical. Machines with no run in the chosen month show zeros (greyed); "
                      "customers appear only in months when they had production. Click a column title to sort; click again to reverse.")
         if origin == "SQLite snapshot":
@@ -309,13 +311,14 @@ class DataAnalysisTab(ttk.Frame):
         plant = insights.plant
         overall = self.month_tree.insert("", "end", values=(
             self.ALL_MONTHS, f"{insights.runs_used:,}", num(float(insights.machines["kg"].sum()) if not insights.machines.empty else None, ",.0f"),
-            num(plant.get("redye_share"), ".1%"), num(plant.get("alarms_per_run"), ".1f"), num(plant.get("median_over_min"), "+.0f")),
+            num(plant.get("redye_share"), ".1%"), num(plant.get("water_per_kg"), ".0f"),
+            num(plant.get("consume_acqua"), ",.0f")),
             tags=("pinned",))
         self._month_keys[overall] = self.ALL_MONTHS
         for month, row in insights.months.iterrows():
             item = self.month_tree.insert("", "end", values=(
-                month, f"{int(row.runs):,}", num(row.kg, ",.0f"), num(row.redye_share, ".1%"), num(row.alarms_per_run, ".1f"),
-                num(row.median_over_min, "+.0f")))
+                month, f"{int(row.runs):,}", num(row.kg, ",.0f"), num(row.redye_share, ".1%"), num(row.water_per_kg, ".0f"),
+                num(row.consume_acqua, ",.0f")))
             self._month_keys[item] = month
         self.apply_sort(self.month_tree)
         self._fit_table_columns(self.month_tree)

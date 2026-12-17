@@ -227,25 +227,32 @@ def sample_insights():
     machines = pd.DataFrame({
         "runs": [300, 12], "kg": [210000.0, 90.0], "avg_kg": [700.0, 7.5], "runs_with_times": [250, 0],
         "median_over_min": [-282.0, float("nan")], "median_theo_min": [879.0, float("nan")], "alarms_per_run": [14.1, 2.0],
-        "manual_per_run": [5.6, 1.0], "redye_share": [0.04, 0.0], "over_pct": [-32.1, float("nan")], "water_per_kg": [75.7, 80.0]},
+        "manual_per_run": [5.6, 1.0], "redye_share": [0.04, 0.0], "over_pct": [-32.1, float("nan")],
+        "water_per_kg": [75.7, float("nan")], "consume_acqua": [15000.0, 900.0]},
         index=["MC04", "MC11"])
-    months = pd.DataFrame({"runs": [260, 79], "kg": [1.0e5, 3.0e4], "redye_share": [0.07, 0.038], "alarms_per_run": [17.0, 18.6],
-                           "median_over_min": [-40.0, float("nan")]}, index=["2026-09", "2026-10"])
-    customers = pd.DataFrame({"runs": [452, 3419], "kg": [60845.0, 368079.0], "redye_share": [0.095, 0.061]}, index=["EL KAMAL", "MED"])
+    months = pd.DataFrame({"runs": [260, 79], "kg": [1.0e5, 3.0e4], "redye_share": [0.07, 0.038],
+                           "water_per_kg": [76.0, 78.0], "consume_acqua": [8000000.0, 4000000.0]},
+                          index=["2026-09", "2026-10"])
+    customers = pd.DataFrame({"runs": [452, 3419], "kg": [60845.0, 368079.0], "redye_share": [0.095, 0.061],
+                              "water_per_kg": [75.0, 77.0], "consume_acqua": [3500000.0, 8500000.0]},
+                             index=["EL KAMAL", "MED"])
     machine_columns = ["runs", "kg", "avg_kg", "runs_with_times", "median_over_min", "median_theo_min", "alarms_per_run",
-                       "manual_per_run", "redye_share", "over_pct", "water_per_kg", "water_excluded"]
+                       "manual_per_run", "redye_share", "over_pct", "water_per_kg", "water_excluded", "consume_acqua"]
     machines_by_month = pd.DataFrame(
-        [[200, 140000.0, 700.0, 150, -280.0, 879.0, 14.0, 5.0, 0.03, -32.0, 75.0, 0],
-         [100, 73597.0, 735.0, 80, -285.0, 880.0, 14.2, 5.1, 0.02, -32.0, 76.0, 0],
-         [12, 90.0, 7.5, 0, float("nan"), float("nan"), 2.0, 1.0, 0.0, float("nan"), 80.0, 0]],
+        [[200, 140000.0, 700.0, 150, -280.0, 879.0, 14.0, 5.0, 0.03, -32.0, 75.0, 0, 10000000.0],
+         [100, 73597.0, 735.0, 80, -285.0, 880.0, 14.2, 5.1, 0.02, -32.0, 76.0, 0, 5000000.0],
+         [12, 90.0, 7.5, 0, float("nan"), float("nan"), 2.0, 1.0, 0.0, float("nan"), 80.0, 0, 900.0]],
         index=pd.MultiIndex.from_tuples([("2026-09", "MC04"), ("2026-10", "MC04"), ("2026-09", "MC11")], names=["month", "machine"]),
         columns=machine_columns)
     customers_by_month = pd.DataFrame(
-        {"runs": [30, 200, 150], "kg": [3000.0, 20000.0, 15000.0], "redye_share": [0.30, 0.05, 0.04]},
+        {"runs": [30, 200, 150], "kg": [3000.0, 20000.0, 15000.0], "redye_share": [0.30, 0.05, 0.04],
+         "water_per_kg": [80.0, 75.0, 77.0], "consume_acqua": [300000.0, 2000000.0, 6000000.0]},
         index=pd.MultiIndex.from_tuples([("2026-09", "EL KAMAL"), ("2026-09", "MED"), ("2026-10", "MED")], names=["month", "customer"]))
     return ProductionInsights(first_start=pd.Timestamp("2025-02-02"), last_start=pd.Timestamp("2026-10-06"), runs_total=6475,
                               runs_used=6475, runs_excluded=0, runs_repaired=799, runs_with_times=6473, runs_time_rebuilt=1122, runs_blind_bath=2, water_rows_excluded=85,
-                              redye_signals={"Ordine starts with L": 54, "Codice ends in RI/AR/AY": 330}, machines=machines, months=months,
+                              redye_signals={"Ordine starts with L": 54, "Codice ends in RI/AR/AY": 330},
+                              plant={"redye_share": 0.06, "water_per_kg": 76.0, "consume_acqua": 12000000.0},
+                              machines=machines, months=months,
                               customers=customers, machines_by_month=machines_by_month, customers_by_month=customers_by_month,
                               customer_monthly=customers_by_month)
 
@@ -261,10 +268,14 @@ def test_the_production_page_shows_machines_months_and_customers(root):
     tab.start()
     assert pump(root, lambda: tab.report is not None)
     machines = rows_of(tab.machine_tree)
-    assert machines[0][:2] == ("MC04", "300") and machines[0][4] == "-282" and machines[0][5] == "-32%"
-    assert machines[1][4] == "" and machines[1][5] == ""                      # no times for MC11: blank, not "nan"
+    assert machines[0] == ("MC04", "300", "210,000", "5.6", "4.0%", "76", "15,000")
+    assert machines[1] == ("MC11", "12", "90", "1.0", "0.0%", "", "900")
+    assert list(tab.machine_tree["columns"]) == ["machine", "runs", "kg", "manual", "redye", "water", "consume_acqua"]
+    assert list(tab.month_tree["columns"]) == ["month", "runs", "kg", "redye", "water", "consume_acqua"]
+    assert list(tab.customer_tree["columns"]) == ["customer", "runs", "kg", "redye", "water", "consume_acqua"]
     assert rows_of(tab.month_tree)[0][0] == "All months" and rows_of(tab.month_tree)[2][:2] == ("2026-10", "79")
-    assert rows_of(tab.customer_tree)[0] == ("EL KAMAL", "452", "60,845", "9.5%")
+    assert rows_of(tab.month_tree)[0][-1] == "12,000,000" and rows_of(tab.month_tree)[1][-1] == "8,000,000"
+    assert rows_of(tab.customer_tree)[0] == ("EL KAMAL", "452", "60,845", "9.5%", "75", "3,500,000")
     note = tab.production_note.get()
     assert "6,475 runs from 02/02/2025 to 06/10/2026" in note and "799 rows with misplaced cells were realigned first" in note
     assert "1,122 empty Actual times were rebuilt" in note and "Ordine starts with L (54)" in note and "2 blind baths (T.C)" in note
@@ -464,9 +475,10 @@ def test_choosing_a_month_shows_that_months_machines_and_customers(root):
     tab = production_tab(root)
     select_month(root, tab, "2026-10")
     machines = {row[0]: row for row in rows_of(tab.machine_tree)}
-    assert machines["MC04"][1] == "100" and machines["MC04"][2] == "73,597" and machines["MC04"][8] == "2.0%"
+    assert machines["MC04"][1] == "100" and machines["MC04"][2] == "73,597" and machines["MC04"][4] == "2.0%"
+    assert machines["MC04"][6] == "5,000,000"
     customers = {row[0]: row for row in rows_of(tab.customer_tree)}
-    assert customers["MED"][1:] == ("150", "15,000", "4.0%")
+    assert customers["MED"][1:] == ("150", "15,000", "4.0%", "77", "6,000,000")
     assert "2026-10" in tab.machine_title.get() and "2026-10" in tab.customer_title.get()
     assert "customers with production in this month" in tab.customer_title.get()
 
@@ -476,7 +488,7 @@ def test_only_machines_without_monthly_runs_are_listed_with_zeros_and_greyed(roo
     select_month(root, tab, "2026-10")
     machines = {tab.machine_tree.item(i, "values")[0]: i for i in tab.machine_tree.get_children()}
     assert set(machines) == {"MC04", "MC11"}                                          # MC11 did not run in October
-    assert tab.machine_tree.item(machines["MC11"], "values") == ("MC11", "0", "0", "0", "0", "0%", "0.0", "0.0", "0.0%", "0")
+    assert tab.machine_tree.item(machines["MC11"], "values") == ("MC11", "0", "0", "0.0", "0.0%", "0", "0")
     assert "idle" in tab.machine_tree.item(machines["MC11"], "tags") and "idle" not in tab.machine_tree.item(machines["MC04"], "tags")
     assert names(tab.customer_tree) == ["MED"]
 
@@ -494,13 +506,13 @@ def test_a_customer_with_one_run_is_shown_in_that_month(root):
 
     tab = production_tab(root)
     one_run = pd.DataFrame(
-        {"runs": [1], "kg": [80.0], "redye_share": [0.0]},
+        {"runs": [1], "kg": [80.0], "redye_share": [0.0], "water_per_kg": [82.0], "consume_acqua": [1250.0]},
         index=pd.MultiIndex.from_tuples([("2026-10", "TINY")], names=["month", "customer"]),
     )
     tab._insights.customer_monthly = pd.concat([tab._insights.customer_monthly, one_run])
     select_month(root, tab, "2026-10")
     customers = {row[0]: row for row in rows_of(tab.customer_tree)}
-    assert customers["TINY"] == ("TINY", "1", "80", "0.0%")
+    assert customers["TINY"] == ("TINY", "1", "80", "0.0%", "82", "1,250")
     assert "EL KAMAL" not in customers
 
 
@@ -535,10 +547,9 @@ def test_numbers_with_commas_percent_and_signs_sort_by_value_and_empty_cells_are
     assert sorted(["1,234", "300", "29%", "-282", "+5", "9"], key=key) == ["-282", "+5", "9", "29%", "300", "1,234"]
     assert key("abc") > key("999999") and key("Abc") == key("aBC")
     tab = production_tab(root)
-    select_month(root, tab, "2026-09")
-    click_title(root, tab.machine_tree, "over")                                        # MC11 has no median: its cell is empty
+    click_title(root, tab.machine_tree, "water")                                       # MC11 has no water ratio: its cell is empty
     assert names(tab.machine_tree) == ["MC04", "MC11"]
-    click_title(root, tab.machine_tree, "over")
+    click_title(root, tab.machine_tree, "water")
     assert names(tab.machine_tree) == ["MC04", "MC11"]                                 # still last when reversed
 
 

@@ -26,10 +26,67 @@ _RGB = re.compile(r"^RGB\s*\(", re.IGNORECASE)
 
 
 def _rows(table: RawTable, index, text) -> Examples:
-    """Evidence for the rows of *index*: the first lines are shown, and every row goes to the Excel extract."""
+    """Evidence for affected rows, using a unique Partita identifier when the file has one."""
     indexes = list(index)
-    items = tuple({"Excel row": table.excel_row(i), "Detail": text(i)} for i in indexes)
-    return Examples.of((f"row {item['Excel row']}: {item['Detail']}" for item in items), items)
+    partita_column = _unique_partita_column(table, indexes)
+    identifier_name = "PARTITADFM" if table.key == "dfm" else "Partita Col"
+    lines, items = [], []
+    for i in indexes:
+        detail = text(i)
+        row = table.excel_row(i)
+        reference = _row_reference(table, i, partita_column)
+        if reference.startswith(f"{identifier_name} "):
+            item = {identifier_name: reference.removeprefix(f"{identifier_name} "), "Detail": detail}
+            if table.key != "dfm":
+                item = {"Excel row": row, **item}
+        else:
+            item = {"Excel row": row, "Detail": detail}
+        lines.append(f"{reference}: {detail}")
+        items.append(item)
+    return Examples.of(lines, items)
+
+
+def _unique_partita_column(table: RawTable, indexes=None) -> str | None:
+    """Find a Partita-like column whose populated identifiers do not repeat."""
+    if table.key == "dfm":
+        column = table.column("PARTITADFM")
+        if column is None:
+            return None
+        values = to_text(table.frame.loc[indexes, column] if indexes is not None else table.frame[column])
+        values = values.str.casefold().str.replace(r"\.0+$", "", regex=True)
+        populated = values[values != ""]
+        return column if not populated.empty and not populated.duplicated().any() else None
+
+    candidates = []
+    for column in table.frame.columns:
+        header = re.sub(r"[^a-z0-9]", "", str(column).casefold())
+        if "partit" not in header and "partia" not in header:
+            continue
+        if header.endswith(("gg", "med", "elvy")):
+            continue
+        values = to_text(table.frame[column]).str.casefold().str.replace(r"\.0+$", "", regex=True)
+        populated = values[values != ""]
+        if populated.empty or populated.duplicated().any():
+            continue
+        score = 2 if "col" in header or "color" in header else 1
+        candidates.append((score, column))
+    if not candidates:
+        return None
+    best_score = max(score for score, _ in candidates)
+    best = [column for score, column in candidates if score == best_score]
+    return best[0] if len(best) == 1 else None
+
+
+def _row_reference(table: RawTable, index, partita_column: str | None) -> str:
+    if partita_column is not None:
+        value = table.frame.at[index, partita_column]
+        if not pd.isna(value):
+            value = str(value).strip()
+            if value and value.casefold() not in {"nan", "nat"}:
+                value = re.sub(r"\.0+$", "", value)
+                label = "PARTITADFM" if table.key == "dfm" else "Partita Col"
+                return f"{label} {value}"
+    return f"row {table.excel_row(index)}"
 
 
 def _severity_by_share(count: int, total: int, settings: AnalysisSettings) -> Severity:
@@ -124,20 +181,11 @@ def check_produzione_shifted(table: RawTable, settings: AnalysisSettings) -> lis
     if start is not None:
         when = to_dates(start)
         recent = int((mask & (when >= pd.Timestamp(settings.now) - pd.Timedelta(days=settings.recent_days))).sum())
-    partita = table.column("Partia Col")
     machine = table.column("Machine Name")
     latest = ""
     if start is not None:
         last = to_dates(start)[mask].max()
         latest = f" The latest of them is from {last:%d/%m/%Y}." if not pd.isna(last) else ""
-
-    def line(i):
-        parts = []
-        if partita:
-            parts.append(f"Partita {frame.at[i, partita]}")
-        if machine:
-            parts.append(str(frame.at[i, machine]))
-        return ", ".join(parts) or "shifted cells"
 
     return [Finding(
         check="produzione.shifted_columns", area=AREA, source="produzione",
@@ -150,7 +198,9 @@ def check_produzione_shifted(table: RawTable, settings: AnalysisSettings) -> lis
                 "colour list). The Data Analysis figures realign them first; the file itself stays wrong until it is fixed." + latest),
         action="Run tools/fix_produzione.py on the file: it writes a corrected copy and a log of every cell it moved or took out "
                "(the two extra numbers and the repeated times are listed in the log, not lost).",
-        count=count, examples=_rows(table, frame.index[mask], line), page="Overview",
+        count=count, examples=_rows(table, frame.index[mask],
+                                    lambda i: f"Machine {frame.at[i, machine]}" if machine else "shifted cells"),
+        page="Overview",
     )]
 
 
@@ -172,7 +222,7 @@ def check_produzione_times_shifted(table: RawTable, settings: AnalysisSettings) 
     if start is not None:
         last = to_dates(start)[mask].max()
         latest = f" The latest of them is from {last:%d/%m/%Y}." if not pd.isna(last) else ""
-    partita, machine = table.column("Partia Col"), table.column("Machine Name")
+    machine = table.column("Machine Name")
     return [Finding(
         check="produzione.times_shifted_left", area=AREA, source="produzione", severity=Severity.MEDIUM,
         title=f"PRODUZIONE: {_n(count, 'row')} with the time cells one column to the left",
@@ -183,8 +233,7 @@ def check_produzione_times_shifted(table: RawTable, settings: AnalysisSettings) 
         action="Run tools/fix_produzione.py on the file: it moves the cells back (only when Time Diff. = Actual - Theoric "
                "holds afterwards) and logs every row it touched.",
         count=count, examples=_rows(table, table.frame.index[mask],
-                                    lambda i: ", ".join(p for p in (f"Partita {table.frame.at[i, partita]}" if partita else "",
-                                                                      str(table.frame.at[i, machine]) if machine else "") if p)),
+                                    lambda i: f"Machine {table.frame.at[i, machine]}" if machine else "time cells shifted"),
     )]
 
 
@@ -205,12 +254,14 @@ def check_produzione_dyeing_day(table: RawTable, settings: AnalysisSettings) -> 
         return []
     numbers = int((missing & column.map(lambda v: isinstance(v, (int, float)) and v == v)).sum())
     first_with = frame.index[has_date].min() if has_date.any() else None
+    partita_column = _unique_partita_column(table)
     ends = frame.iloc[:, layout.end]
     return [Finding(
         check="produzione.no_dyeing_day", area=AREA, source="produzione", severity=Severity.LOW,
         title=f"PRODUZIONE: {_n(count, 'row')} without the dyeing day in the last column",
         detail=("The last (unnamed) column holds the day the colour was dyed. "
-                + (f"The report only fills it from row {table.excel_row(first_with)} on. " if first_with is not None else "")
+                + (f"The report only fills it from {_row_reference(table, first_with, partita_column)} on. "
+                   if first_with is not None else "")
                 + (f"{_n(numbers, 'row')} hold{'s' if numbers == 1 else ''} a number there instead of a date. " if numbers else "")
                 + "It is the End day in 99% of the rows that have it, so it can be filled for the others."),
         action=("tools/fix_produzione.py fills it for a run that starts and ends on the same day, and for a run that crosses midnight "
@@ -296,11 +347,17 @@ def check_produzione_machine_names(table: RawTable, settings: AnalysisSettings) 
     if odd.empty:
         return []
     lines, items = [], []
+    partita_column = _unique_partita_column(table)
     for i, row in odd.iterrows():
         usual_name = usual[row.code]
-        lines.append(f"row {table.excel_row(i)}: code {row.code} is {row['name']} here, {usual_name} in the other rows of that code")
-        items.append({"Excel row": table.excel_row(i), "Machine code": row.code, "Machine name in this row": row["name"],
-                      "Usual name for this code": usual_name, "Suggested fix": f"Change the machine name to {usual_name} (or the code, if the code is the wrong one)"})
+        reference = _row_reference(table, i, partita_column)
+        lines.append(f"{reference}: code {row.code} is {row['name']} here, {usual_name} in the other rows of that code")
+        item = {"Excel row": table.excel_row(i), "Machine code": row.code, "Machine name in this row": row["name"],
+                "Usual name for this code": usual_name,
+                "Suggested fix": f"Change the machine name to {usual_name} (or the code, if the code is the wrong one)"}
+        if reference.startswith("Partita Col "):
+            item["Partita Col"] = reference.removeprefix("Partita Col ")
+        items.append(item)
     return [Finding(
         check="produzione.machine_code_vs_name", area=AREA, source="produzione", severity=Severity.LOW,
         title=f"PRODUZIONE: {_n(len(odd), 'row')} whose machine code and machine name disagree",
@@ -492,6 +549,7 @@ def check_wincoint_rows(table: RawTable, settings: AnalysisSettings) -> list[Fin
     if customer is None:
         return []
     customer_text = to_text(customer)
+    unique_partita = _unique_partita_column(table)
     real = (customer_text != "") & ~customer_text.str.upper().str.startswith("TOTALE")
     frame = table.frame[real]
     findings = []
@@ -504,7 +562,8 @@ def check_wincoint_rows(table: RawTable, settings: AnalysisSettings) -> list[Fin
                 check=check, area=AREA, source="wincoint", severity=severity,
                 title=f"WINCOINT: {_n(count, 'order')} {title}", detail=detail, action=action, count=count,
                 examples=_rows(table, frame.index[mask],
-                               lambda i: f"{customer_text[i]}" + (f", Partita {frame.at[i, partita]}" if partita else "")),
+                               lambda i: f"{customer_text[i]}" + (
+                                   f", Partita {frame.at[i, partita]}" if partita and unique_partita is None else "")),
                 page="Situazione",
             ))
 

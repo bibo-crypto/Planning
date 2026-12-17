@@ -34,6 +34,7 @@ class ProductionInsights:
     runs_time_rebuilt: int = 0      # ... of which the actual time was rebuilt as Theoric Time + Time Diff.
     runs_blind_bath: int = 0
     water_rows_excluded: int = 0    # runs with no valid weight or no valid water consumption: left out of Water / kg
+    water_rows_imputed: int = 0     # zero Consume acqua cells filled with the machine/Codice median
     redye_signals: dict[str, int] = field(default_factory=dict)   # how many runs each re-dye signal marks
     alarms_recorded_from: str | None = None   # first month in which the machines logged alarms (earlier months read 0)
     plant: dict[str, float] = field(default_factory=dict)
@@ -61,7 +62,9 @@ def customer_group(name: str) -> str:
 
     canonical = {
         "ELVY": "ELVY",
+        "ELV": "ELVY",
         "SHARABATI": "SHARABATI",
+        "SHARBATI": "SHARABATI",
         "EL KAMAL": "EL KAMAL",
         "MED": "MED",
         "ICA": "ICA",
@@ -77,7 +80,7 @@ def customer_group(name: str) -> str:
     if "KAMAL" in compact:
         return "EL KAMAL"
     compact_tokens = set(compact.split())
-    for canonical_name in ("SHARABATI", "ELVY", "ENVA", "NAGATEX", "NAGA", "ICA", "MED", "ALBINI"):
+    for canonical_name in ("SHARABATI", "SHARBATI", "ELVY", "ELV", "ENVA", "NAGATEX", "NAGA", "ICA", "MED", "ALBINI"):
         if canonical_name in compact_tokens:
             return canonical[canonical_name]
 
@@ -89,7 +92,7 @@ def customer_group(name: str) -> str:
 
 
 def _customers(names: pd.Series) -> pd.Series:
-    """Cliente cells as customers: grouped by the name before "-", spelled the way it is written most often."""
+    """Cliente cells grouped by customer_group's canonical names."""
     grouped = names.map(customer_group)
     key = grouped.str.casefold()
     spelling = grouped.groupby(key).agg(lambda spellings: spellings.value_counts().index[0])
@@ -111,12 +114,16 @@ def _machine_stats(by) -> pd.DataFrame:
     })
     stats["over_pct"] = stats["median_over_min"] / stats["median_theo_min"] * 100
     stats["water_per_kg"] = by["water_ok"].sum() / by["kg_water"].sum()
+    stats["consume_acqua"] = by["consume_acqua"].sum(min_count=1)
     stats["water_excluded"] = by["water_bad"].sum()
     return stats
 
 
 def _customer_stats(by) -> pd.DataFrame:
-    return pd.DataFrame({"runs": by.size(), "kg": by["kg"].sum(), "redye_share": by["redye"].mean()})
+    stats = pd.DataFrame({"runs": by.size(), "kg": by["kg"].sum(), "redye_share": by["redye"].mean(),
+                          "consume_acqua": by["consume_acqua"].sum(min_count=1)})
+    stats["water_per_kg"] = by["water_ok"].sum() / by["kg_water"].sum()
+    return stats
 
 
 # The per-run columns of the "produzione_analysis" snapshot (see production_store): everything the figures need, taken
@@ -222,6 +229,14 @@ def insights_from_runs(runs: pd.DataFrame, settings: AnalysisSettings) -> Produc
     data["blind"] = blind
     data["customer"] = _customers(used["cliente"].fillna("").astype(str)) if (used["cliente"] != "").any() else ""
     data = data[data["machine"] != ""]
+    data["consume_acqua"] = data["water"]
+    code = used["codice"].reindex(data.index).fillna("").astype(str).str.strip().str.upper()
+    water_median = data["consume_acqua"].where(data["consume_acqua"] > 0).groupby(
+        [data["machine"], code]
+    ).transform("median")
+    zero_water = data["consume_acqua"].eq(0) & code.ne("")
+    water_imputed = zero_water & water_median.notna()
+    data.loc[water_imputed, "consume_acqua"] = water_median.loc[water_imputed]
 
     # The machines' alarm and manual-operation counters read 0 in the months before they were logged; averaging those
     # zeros in would make a machine look calmer the longer it has run.  A month counts as logged when most of its
@@ -241,6 +256,7 @@ def insights_from_runs(runs: pd.DataFrame, settings: AnalysisSettings) -> Produc
         runs_total=len(runs), runs_used=len(data), runs_excluded=int(unusable.sum()), runs_repaired=runs_repaired,
         runs_with_times=int(data["over"].notna().sum()), runs_time_rebuilt=int((data["rebuilt"] & data["over"].notna()).sum()),
         runs_blind_bath=int(data["blind"].sum()), water_rows_excluded=int((~valid_water).sum()),
+        water_rows_imputed=int(water_imputed.sum()),
         redye_signals={name: int((signal & ~blind).loc[data.index].sum()) for name, signal in signals.items()},
         alarms_recorded_from=str(alarms_from) if alarms_from is not None else None,
     )
@@ -250,6 +266,7 @@ def insights_from_runs(runs: pd.DataFrame, settings: AnalysisSettings) -> Produc
         "manual_per_run": float(data["manual_logged"].mean()),
         "redye_share": float(data["redye"].mean()),
         "water_per_kg": float(data["water_ok"].sum() / data["kg_water"].sum()) if data["kg_water"].sum() else float("nan"),
+        "consume_acqua": float(data["consume_acqua"].sum(min_count=1)),
     }
 
     result.machines = _machine_stats(data.groupby("machine")).sort_index()
@@ -267,6 +284,8 @@ def insights_from_runs(runs: pd.DataFrame, settings: AnalysisSettings) -> Produc
             "redye_share": by_month["redye"].mean(), "alarms_per_run": by_month["alarms_logged"].mean(),
             "median_over_min": by_month["over"].median(),
         })
+        months["water_per_kg"] = by_month["water_ok"].sum() / by_month["kg_water"].sum()
+        months["consume_acqua"] = by_month["consume_acqua"].sum(min_count=1)
         months.index = months.index.astype(str)
         result.months = months.sort_index()
 

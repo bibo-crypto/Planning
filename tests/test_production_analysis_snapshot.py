@@ -37,7 +37,8 @@ def _rows():
 
 def _same(a, b):
     for field in ("runs_total", "runs_used", "runs_excluded", "runs_repaired", "runs_with_times", "runs_time_rebuilt",
-                  "runs_blind_bath", "water_rows_excluded", "redye_signals", "alarms_recorded_from", "first_start", "last_start"):
+                  "runs_blind_bath", "water_rows_excluded", "water_rows_imputed", "redye_signals", "alarms_recorded_from",
+                  "first_start", "last_start"):
         assert getattr(a, field) == getattr(b, field), field
     for field in ("machines", "months", "customers", "machines_by_month", "customers_by_month"):
         assert_frame_equal(getattr(a, field), getattr(b, field), check_exact=False)

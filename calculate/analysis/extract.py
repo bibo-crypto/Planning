@@ -98,8 +98,9 @@ def write_finding_workbook(finding: Finding, report: AnalysisReport | None, path
         ("Source", finding.source), ("Source file", source_file), ("Affected rows / items", finding.count),
         ("What it means", finding.detail), ("What to do", finding.action),
         ("Exported", f"{datetime.now():%d/%m/%Y %H:%M}"),
-        ("Excel row", "In the Items sheet, 'Excel row' is the row number to go to in the source file."),
     ]
+    if any("Excel row" in item for item in finding.items):
+        rows.append(("Excel row", "In the Items sheet, 'Excel row' is the row number to go to in the source file."))
     for label, value in rows:
         problem.append([label, ""])
         _put(problem.cell(problem.max_row, 2), value)

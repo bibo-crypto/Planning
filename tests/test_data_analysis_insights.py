@@ -19,10 +19,10 @@ def minutes(value: int) -> dt.time:
 
 
 def run(machine, over=0, theo=600, alarms=10, kg=100, water_per_kg=80, redye=False, customer="CUST", start=None,
-        rgb="RGB(1/2/3)", actual=True):
+        rgb="RGB(1/2/3)", actual=True, code="C"):
     start = start or dt.datetime(2026, 5, 4, 8, 0)
     return [machine, kg, start.strftime("%d.%m.%y %I:%M:%S %p"), minutes(theo), minutes(theo + over) if actual else None,
-            alarms, 2, kg * water_per_kg, "Ritintura [2]" if redye else "Nuovo [1]", 0, customer, rgb, "P", "C",
+            alarms, 2, kg * water_per_kg, "Ritintura [2]" if redye else "Nuovo [1]", 0, customer, rgb, "P", code,
             (start + dt.timedelta(hours=9)).strftime("%d.%m.%y %I:%M:%S %p")]
 
 
@@ -83,6 +83,34 @@ def test_water_per_kg_is_total_water_over_total_kg_not_a_mean_of_ratios(tmp_path
     assert result.machines.loc["MC01", "water_per_kg"] == pytest.approx((2000 + 79200) / 1000)
 
 
+def test_customer_and_month_water_per_kg_use_valid_weighted_totals(tmp_path):
+    rows = ([run("MC01", customer="MED", kg=10, water_per_kg=200),
+             run("MC01", customer="MED", kg=990, water_per_kg=80)]
+            + [run("MC01", customer="MED", kg=0) for _ in range(28)])
+    result = build(tmp_path, rows)
+    expected = (2000 + 79200) / 1000
+    assert result.customers.loc["MED", "water_per_kg"] == pytest.approx(expected)
+    assert result.customer_monthly.loc[("2026-05", "MED"), "water_per_kg"] == pytest.approx(expected)
+    assert result.months.loc["2026-05", "water_per_kg"] == pytest.approx(expected)
+
+
+def test_consume_acqua_zero_rows_use_matching_machine_and_code_median(tmp_path):
+    rows = ([run("MC01", customer="MED", water_per_kg=1, code="A"),
+             run("MC01", customer="MED", water_per_kg=3, code="A")]
+            + [run("MC01", customer="MED", water_per_kg=0, code="A") for _ in range(28)]
+            + [run("MC01", customer="MED", water_per_kg=0, code="B"),
+               run("MC02", customer="MED", water_per_kg=9, code="A")])
+    result = build(tmp_path, rows)
+
+    assert result.water_rows_imputed == 28
+    assert result.machines.loc["MC01", "consume_acqua"] == pytest.approx(6000)
+    assert result.machines.loc["MC02", "consume_acqua"] == pytest.approx(900)
+    assert result.customers.loc["MED", "consume_acqua"] == pytest.approx(6900)
+    assert result.customer_monthly.loc[("2026-05", "MED"), "consume_acqua"] == pytest.approx(6900)
+    assert result.months.loc["2026-05", "consume_acqua"] == pytest.approx(6900)
+    assert result.plant["consume_acqua"] == pytest.approx(6900)
+
+
 def test_customers_with_few_runs_are_not_listed(tmp_path):
     result = build(tmp_path, [run("MC01", customer="BIG") for _ in range(31)] + [run("MC01", customer="SMALL") for _ in range(5)])
     assert list(result.customers.index) == ["BIG"]
@@ -96,11 +124,16 @@ def test_customers_with_few_runs_are_not_listed(tmp_path):
     ("EL KAMAL - LETTER 9", "EL KAMAL"),
     ("EL KAMAL-(LETTER 78)", "EL KAMAL"),
     ("EL KAMAL (LETTER 108)", "EL KAMAL"),
+    ("AL KAMAL", "EL KAMAL"),
+    ("AL-KAMAL", "EL KAMAL"),
     ("AL- KAMAL", "EL KAMAL"),
     ("ELKAMAL", "EL KAMAL"),
+    ("KAMAL", "EL KAMAL"),
     ("SHARABATI-EXTRA", "SHARABATI"),
+    ("SHARBATI", "SHARABATI"),
     ("EXTRA SHARABATI", "SHARABATI"),
     ("EXTRA-ELVY-NEW", "ELVY"),
+    ("ELV", "ELVY"),
     ("ENVA TEST", "ENVA"),
     (" ICA ", "ICA"),
     ("-X", "-X"),
@@ -159,6 +192,19 @@ def test_known_customer_variants_are_merged_in_monthly_and_full_views(tmp_path):
     assert result.customers_all.loc["EL KAMAL", "runs"] == 20
     assert result.customers_all.loc["MED", "runs"] == 24
     assert set(result.customer_monthly.index.get_level_values("customer")) == {"EL KAMAL", "MED"}
+
+
+def test_customer_spelling_variants_merge_into_the_same_summary_rows(tmp_path):
+    rows = ([run("MC01", customer="SHARABATI") for _ in range(15)]
+            + [run("MC02", customer="SHARBATI") for _ in range(15)]
+            + [run("MC03", customer="ELVY") for _ in range(15)]
+            + [run("MC04", customer="ELV") for _ in range(15)]
+            + [run("MC05", customer=name) for name in ("AL KAMAL", "AL-KAMAL", "EL KAMAL", "ELKAMAL", "KAMAL")
+               for _ in range(6)])
+    result = build(tmp_path, rows)
+
+    assert result.customers_all["runs"].to_dict() == {"EL KAMAL": 30, "ELVY": 30, "SHARABATI": 30}
+    assert set(result.customer_monthly.index.get_level_values("customer")) == {"EL KAMAL", "ELVY", "SHARABATI"}
 
 
 def test_naga_and_nagatex_production_are_grouped_as_one_customer(tmp_path):
