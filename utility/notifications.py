@@ -10,6 +10,7 @@ from utility.utils import APP_DATA_DIR, logger
 
 _PATH = APP_DATA_DIR / "settings" / "notifications.json"
 CATEGORIES = ("Urgent", "Raw Yarn", "Prices", "Quality", "Delay", "Files", "System", "Other")
+TREE_ONLY_PREFIXES = ("situazione-raw-yarn-available:",)
 
 
 class NotificationStoreError(OSError):
@@ -143,6 +144,8 @@ def list_open(category: str = "All") -> list[dict]:
     now = datetime.now()
     result = []
     for item in list_all():
+        if str(item.get("key", "")).startswith(TREE_ONLY_PREFIXES):
+            continue
         if item.get("resolved") or item.get("status") == "resolved":
             continue
         until = item.get("snoozed_until", "")

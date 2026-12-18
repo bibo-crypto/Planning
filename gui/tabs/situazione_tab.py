@@ -715,6 +715,7 @@ class SituazioneTab(SituationSourcesMixin, SituationRefreshMixin, ttk.Frame):
         rows = list(display_df.itertuples(index=False, name=None))
         prezzo_idx = self.columns.index("prezzo") if "prezzo" in self.columns else None
         prezzo_lisini_idx = self.columns.index("prezzo_lisini") if "prezzo_lisini" in self.columns else None
+        cliente_idx = self.columns.index("cliente") if "cliente" in self.columns else None
         articolo_idx = self.columns.index("articolo") if "articolo" in self.columns else None
         # "Missing from Listini" only counts once Listini is loaded at all.  It is
         # judged on the FULL table, so a search filter cannot change the verdict.
@@ -728,7 +729,8 @@ class SituazioneTab(SituationSourcesMixin, SituationRefreshMixin, ttk.Frame):
             if articolo_idx is not None and not str(row_vals[articolo_idx] or "").strip():
                 return False  # nothing to price-check on a blank row
             return business_logic.price_issue(
-                row_vals[prezzo_idx], row_vals[prezzo_lisini_idx], listini_available
+                row_vals[prezzo_idx], row_vals[prezzo_lisini_idx], listini_available,
+                row_vals[cliente_idx] if cliente_idx is not None else None,
             ) is not None
 
         comment_idx = self.columns.index("comment") if "comment" in self.columns else None

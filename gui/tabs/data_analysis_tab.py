@@ -126,7 +126,6 @@ class DataAnalysisTab(ttk.Frame):
     # ------------------------------------------------------------------ production figures
     _MACHINE_COLUMNS = (
         ("machine", "Machine", 70, "w"), ("runs", "Runs", 55, "e"), ("kg", "Kg", 75, "e"),
-        ("manual", "Manual/run", 80, "e"),
         ("redye", "Re-dye", 60, "e"), ("water", "Water/kg", 70, "e"), ("consume_acqua", "Consume acqua", 105, "e"))
     _MONTH_COLUMNS = (("month", "Month", 85, "w"), ("runs", "Runs", 50, "e"), ("kg", "Kg", 75, "e"),
                       ("redye", "Re-dye", 60, "e"), ("water", "Water/kg", 70, "e"),
@@ -256,10 +255,10 @@ class DataAnalysisTab(ttk.Frame):
     def _machine_values(self, name: str, row) -> tuple[tuple, bool]:
         """The cells of one machine row; a machine with no run in the period shows zeros (and is greyed)."""
         if row is None:
-            return (name, "0", "0", "0.0", "0.0%", "0", "0"), True
+            return (name, "0", "0", "0.0%", "0", "0"), True
         num = self._num
-        return (name, f"{int(row.runs):,}", num(row.kg, ",.0f"), num(row.manual_per_run, ".1f"),
-                num(row.redye_share, ".1%"), num(row.water_per_kg, ".0f"), num(row.consume_acqua, ",.0f")), False
+        return (name, f"{int(row.runs):,}", num(row.kg, ",.0f"), num(row.redye_share, ".1%"),
+                num(row.water_per_kg, ".0f"), num(row.consume_acqua, ",.0f")), False
 
     def _customer_values(self, name: str, row) -> tuple[tuple, bool]:
         if row is None:

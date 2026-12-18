@@ -191,7 +191,7 @@ def install_update(zip_path: Path, install_dir: Path, new_version: str) -> Updat
     if not getattr(sys, "frozen", False): raise RuntimeError("Automatic updates are available only in the installed Windows version.")
     updater = install_dir / "PlanningUpdater.exe"
     if not updater.is_file(): raise RuntimeError(f"The installed updater is missing: {updater}")
-    stage = Path(tempfile.mkdtemp(prefix="Planning_Update_")); marker = stage / "updater_started.ok"; cancel = stage / "updater_cancelled.ok"; elevated = _needs_elevation(install_dir)
+    stage = Path(tempfile.mkdtemp(prefix="Planning_Update_")); marker = stage / "updater_started.ok"; cancel = stage / "updater_cancelled.ok"; elevated = True      # every update asks for administrator approval (UAC), whether or not the install folder is writable
     staged_updater = stage / "PlanningUpdater.exe"
     shutil.copy2(updater, staged_updater)
     backup = install_dir.parent / "Planning_Backup"

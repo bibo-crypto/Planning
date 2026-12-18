@@ -3,9 +3,11 @@ throw-away notifications file.  Dialogs are replaced by recorders so nothing wai
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
+import pandas as pd
 import pytest
 
-from gui.notifications_window import NOTIFICATION_COLUMNS, NotificationsWindow, build_resolve_warning
+from gui.notifications_window import NOTIFICATION_COLUMNS, RAW_YARN_COLUMNS, NotificationsWindow, build_resolve_warning
+from gui.tabs.situazione_tab import COLUMN_SPEC
 from tests.test_startup_pages import start_app  # noqa: F401  (fixture used by the last test)
 from tests.tk_helpers import create_tk_root
 from utility import notifications as notifications_module
@@ -84,6 +86,32 @@ def test_the_category_filter_limits_the_table(root, store):
     window.category_var.set("System")
     window.reload()
     assert shown(window) == ["system-x"]
+
+
+def test_available_yarn_rows_use_situazione_columns_and_are_not_notifications(root, store):
+    legacy_key = "situazione-raw-yarn-available:P1"
+    add(store, legacy_key, "Filato available")
+    situation = type("Situation", (), {})()
+    situation.current_df = pd.DataFrame([
+        {
+            "cliente": "MED", "articolo": "A1", "codice": "C1", "colore": "RED",
+            "partita": "P1", "ordine": "O1", "riga": 2, "comment": "PG-X: waiting",
+            "raw_yarn_match": "A1 / L1", "data": "2026-12-10",
+        },
+        {"cliente": "MED", "comment": "not waiting", "raw_yarn_match": "A2 / L2"},
+    ])
+    window = open_window(root, store, situation)
+
+    assert shown(window) == []
+    assert list(window.raw_yarn_tree["columns"]) == [key for key, _, _ in COLUMN_SPEC]
+    assert [window.raw_yarn_tree.heading(key, "text") for key, _, _ in COLUMN_SPEC] == [
+        header for _, header, _ in COLUMN_SPEC
+    ]
+    (item,) = window.raw_yarn_tree.get_children()
+    values = dict(zip(window.raw_yarn_tree["columns"], window.raw_yarn_tree.item(item, "values")))
+    assert values["partita"] == "P1" and values["ordine"] == "O1" and values["raw_yarn_match"] == "A1 / L1"
+    assert values["data"] == "10/12/2026"
+    assert len(window.raw_yarn_tree["columns"]) == len(RAW_YARN_COLUMNS)
 
 
 # ------------------------------------------------------------------ Mark Resolved

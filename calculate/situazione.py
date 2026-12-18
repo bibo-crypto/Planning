@@ -25,6 +25,7 @@ from calculate.constants import MACHINE_CAPACITY_BY_NUMBER, MACHINE_NUMBER_BY_CO
 
 READY_CODES = {"AA", "AC", "AU", "AT"}
 ELVY_CLIENT_CODES = {"3009", "ELVY"}
+PRICE_LIST_CLIENT_CODES = {"3004", "3009", "MED", "ELVY"}
 DELIVERY_ONE_WEEK_MACHINES = {192, 384, 672}
 DELIVERY_TWO_WEEK_MACHINES = {6, 24, 32, 56, 72, 128}
 
@@ -34,6 +35,14 @@ def _is_elvy_client(value) -> bool:
     if normalized.endswith(".0"):
         normalized = normalized[:-2]
     return normalized in ELVY_CLIENT_CODES or "ELVY" in normalized
+
+
+def is_price_list_client(value) -> bool:
+    """Whether the customer has a color-level Listini price (MED/3004 or ELVY/3009)."""
+    normalized = clean_text(value).upper()
+    if normalized.endswith(".0"):
+        normalized = normalized[:-2]
+    return normalized in PRICE_LIST_CLIENT_CODES
 
 
 def _parse_delivery_date(value):
@@ -910,14 +919,16 @@ def listini_loaded(df) -> bool:
     return any(parse_price(v) is not None for v in df["prezzo_lisini"])
 
 
-def price_issue(prezzo, prezzo_lisini, listini_available: bool = True) -> str | None:
+def price_issue(prezzo, prezzo_lisini, listini_available: bool = True, cliente="") -> str | None:
     """Describe what is wrong with one row's prices, or None when they are fine.
 
     prezzo          -- Prezzo Ord.: the price entered in Wincoint.
     prezzo_lisini   -- Prezzo Listini: the expected price (machine surcharge included).
+    cliente         -- only MED/3004 and ELVY/3009 receive a missing-list price warning.
     Rules, first match wins:
       1. Prezzo Ord. is the 0.01 placeholder.
-      2. Prezzo Ord. exists (non-zero) but Listini has no price for the colour.
+      2. Prezzo Ord. exists (non-zero) but Listini has no price for the colour, for MED/3004
+         or ELVY/3009 only.
       3. Both exist and differ by more than a cent.
     A blank/zero Prezzo Ord. is NOT an error: Wincoint often leaves it empty and
     relies on Listini.
@@ -926,7 +937,8 @@ def price_issue(prezzo, prezzo_lisini, listini_available: bool = True) -> str | 
     listini_num = parse_price(prezzo_lisini)
     if prezzo_num is not None and abs(prezzo_num - PRICE_PLACEHOLDER_VALUE) < 1e-9:
         return f"Prezzo sospetto ({PRICE_PLACEHOLDER_VALUE})"
-    if prezzo_num not in (None, 0.0) and listini_num is None and listini_available:
+    if (prezzo_num not in (None, 0.0) and listini_num is None and listini_available
+            and is_price_list_client(cliente)):
         return f"Prezzo Ord. ({prezzo_num:g}) senza Prezzo Listini"
     if prezzo_num is not None and listini_num is not None and abs(prezzo_num - listini_num) > PRICE_TOLERANCE:
         return f"Prezzo Ord. ({prezzo_num:g}) diverso da Prezzo Listini ({listini_num:g})"
@@ -938,10 +950,10 @@ def find_price_anomalies(df):
     prezzo, prezzo_lisini, issue) for every row whose price needs a human
     to check it. Never raises -- an empty/missing dataframe just returns [].
 
-    Uses price_issue() for each row: a placeholder 0.01, a Prezzo Ord. that has
-    no matching Prezzo Listini, or a real mismatch.  A blank Prezzo Ord. next
-    to a real Prezzo Listini is normal (Wincoint relies on Listini) and NOT
-    flagged."""
+    Uses price_issue() for each row: a placeholder 0.01, a missing color-level
+    Listini price for MED/3004 or ELVY/3009, or a real mismatch. A blank Prezzo
+    Ord. next to a real Prezzo Listini is normal (Wincoint relies on Listini)
+    and NOT flagged."""
     if df is None or df.empty:
         return []
     if "prezzo" not in df.columns and "prezzo_lisini" not in df.columns:
@@ -955,12 +967,15 @@ def find_price_anomalies(df):
     # Decide on plain lists first (building a pandas Series per row, as iterrows does,
     # cost ~0.6 s per 4,000 rows); only the few rows with an issue are read in full.
     articolo_col, prezzo_col, listini_col = column("articolo"), column("prezzo"), column("prezzo_lisini")
+    cliente_col = column("cliente")
     flagged = []
-    for position, (articolo_raw, prezzo, prezzo_lisini) in enumerate(zip(articolo_col, prezzo_col, listini_col)):
+    for position, (articolo_raw, prezzo, prezzo_lisini, cliente) in enumerate(
+        zip(articolo_col, prezzo_col, listini_col, cliente_col)
+    ):
         articolo = str(articolo_raw or "").strip()
         if not articolo:
             continue  # nothing to price-check on a blank row
-        issue = price_issue(prezzo, prezzo_lisini, available)
+        issue = price_issue(prezzo, prezzo_lisini, available, cliente)
         if issue:
             flagged.append((position, articolo, issue))
 

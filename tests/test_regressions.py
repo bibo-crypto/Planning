@@ -189,6 +189,7 @@ class PlanningRegressionTests(unittest.TestCase):
         tab = object.__new__(SituazioneTab)
         tab._on_notification = None
         frame = pd.DataFrame([{
+            "cliente": "MED",
             "articolo": "C010006S",
             "codice": "141",
             "colore": "Cielo",
@@ -623,7 +624,7 @@ class PlanningRegressionTests(unittest.TestCase):
         self.assertEqual(color_errors.loc[0, "riga"], 3)
         self.assertNotIn("key", color_errors.columns)
 
-    def test_situazione_raw_yarn_notifications_resolve_when_match_disappears(self):
+    def test_situazione_raw_yarn_matches_are_shown_in_the_table_not_as_notifications(self):
         from gui.tabs.situazione_refresh import SituationRefreshMixin
         from utility import notifications
 
@@ -641,10 +642,8 @@ class PlanningRegressionTests(unittest.TestCase):
 
                 tab._notify_raw_yarn_available()
 
-                self.assertEqual(
-                    {item["key"] for item in notifications.list_open()},
-                    {f"{key_prefix}P1"},
-                )
+                self.assertEqual(notifications.list_open(), [])
+                self.assertTrue(all(item["resolved"] for item in notifications.list_all()))
 
     def test_canonical_ui_tab_imports(self):
         from gui.tabs.biglietti_tab import BigliettiTab
@@ -1831,34 +1830,37 @@ class PlanningRegressionTests(unittest.TestCase):
 # ----------------------------------------------- Prezzo Ord. without a Listini price
 
 class PriceMissingFromListiniTests(unittest.TestCase):
-    """A Prezzo Ord. with no Prezzo Listini must be listed in "errori prezzi
-    colori" and shown red in Situazione Generale, like any other price error."""
+    """Missing color-level Listini prices matter only for the MED/ELVY customers."""
 
     @staticmethod
     def _frame():
         return pd.DataFrame([
             # priced in Wincoint, no Listini price  -> ERROR (the reported bug)
-            {"cliente": "A", "articolo": "ART1", "codice": "790001", "colore": "KA-OPTICAL", "prezzo": "5,50", "prezzo_lisini": ""},
+            {"cliente": "3004", "articolo": "ART1", "codice": "790001", "colore": "KA-OPTICAL", "prezzo": "5,50", "prezzo_lisini": ""},
             # priced and matching                    -> fine
-            {"cliente": "A", "articolo": "ART1", "codice": "790002", "colore": "KA-BEG 7", "prezzo": "6.00", "prezzo_lisini": "6.00"},
+            {"cliente": "MED", "articolo": "ART1", "codice": "790002", "colore": "KA-BEG 7", "prezzo": "6.00", "prezzo_lisini": "6.00"},
             # priced but different                   -> ERROR (already worked)
-            {"cliente": "A", "articolo": "ART1", "codice": "790003", "colore": "KA-GRY 9", "prezzo": "7.00", "prezzo_lisini": "6.00"},
+            {"cliente": "OTHER", "articolo": "ART1", "codice": "790003", "colore": "KA-GRY 9", "prezzo": "7.00", "prezzo_lisini": "6.00"},
             # Wincoint left it blank, Listini has it -> fine
-            {"cliente": "A", "articolo": "ART1", "codice": "790004", "colore": "KA-SMO 6", "prezzo": "", "prezzo_lisini": "6.00"},
+            {"cliente": "OTHER", "articolo": "ART1", "codice": "790004", "colore": "KA-SMO 6", "prezzo": "", "prezzo_lisini": "6.00"},
             # neither side has a price               -> fine
-            {"cliente": "A", "articolo": "ART1", "codice": "790005", "colore": "KA-ORG 7", "prezzo": "", "prezzo_lisini": ""},
+            {"cliente": "OTHER", "articolo": "ART1", "codice": "790005", "colore": "KA-ORG 7", "prezzo": "", "prezzo_lisini": ""},
             # price 0 and no Listini                 -> fine (same as the notifications)
-            {"cliente": "A", "articolo": "ART1", "codice": "790006", "colore": "KA-GRY 7", "prezzo": "0", "prezzo_lisini": ""},
+            {"cliente": "OTHER", "articolo": "ART1", "codice": "790006", "colore": "KA-GRY 7", "prezzo": "0", "prezzo_lisini": ""},
             # the 0.01 placeholder                   -> ERROR
-            {"cliente": "A", "articolo": "ART1", "codice": "790007", "colore": "KA-FUNGI", "prezzo": "0.01", "prezzo_lisini": "6.00"},
+            {"cliente": "OTHER", "articolo": "ART1", "codice": "790007", "colore": "KA-FUNGI", "prezzo": "0.01", "prezzo_lisini": "6.00"},
             # blank row with a stray price           -> ignored
-            {"cliente": "A", "articolo": "", "codice": "790008", "colore": "X", "prezzo": "9", "prezzo_lisini": ""},
+            {"cliente": "OTHER", "articolo": "", "codice": "790008", "colore": "X", "prezzo": "9", "prezzo_lisini": ""},
+            # an ELVY code saved as an Excel float is also eligible for missing-list price checks
+            {"cliente": "3009.0", "articolo": "ART1", "codice": "790009", "colore": "KA-BLU", "prezzo": "5.00", "prezzo_lisini": ""},
+            # other customers are not expected to have a color-level Listini price
+            {"cliente": "OTHER", "articolo": "ART1", "codice": "790010", "colore": "KA-RED", "prezzo": "5.00", "prezzo_lisini": ""},
         ])
 
     def test_price_missing_from_listini_is_listed(self):
         from calculate.situazione import find_price_anomalies
         found = {a["codice"]: a["issue"] for a in find_price_anomalies(self._frame())}
-        self.assertEqual(set(found), {"790001", "790003", "790007"})
+        self.assertEqual(set(found), {"790001", "790003", "790007", "790009"})
         self.assertIn("senza Prezzo Listini", found["790001"])
         self.assertIn("diverso", found["790003"])
         self.assertIn("sospetto", found["790007"])
@@ -1879,9 +1881,13 @@ class PriceMissingFromListiniTests(unittest.TestCase):
         self.assertEqual(parse_price("abc"), None)
         self.assertIsNone(price_issue("5.50", "5.505"))            # within a cent
         self.assertIsNone(price_issue("", "5"))
-        self.assertIsNotNone(price_issue("5", ""))
-        self.assertIsNone(price_issue("5", "", listini_available=False))
+        self.assertIsNone(price_issue("5", ""))
+        self.assertIsNotNone(price_issue("5", "", cliente="MED"))
+        self.assertIsNone(price_issue("5", "", listini_available=False, cliente="MED"))
         self.assertIsNotNone(price_issue("0.01", "", listini_available=False))
+        self.assertIsNone(price_issue("5", "", cliente="OTHER"))
+        self.assertIsNotNone(price_issue("5", "", cliente="3004.0"))
+        self.assertIsNotNone(price_issue("5", "", cliente="MED"))
 
     def test_situazione_tree_marks_the_same_rows_red(self):
         """The Treeview highlight and the error list use one rule."""

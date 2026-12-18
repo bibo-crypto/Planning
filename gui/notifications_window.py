@@ -11,7 +11,10 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import filedialog, messagebox, ttk
 
+import pandas as pd
+
 from exporters.notifications_export import export_notifications_to_excel
+from gui.tabs.situazione_tab import COLUMN_SPEC
 from utility import notifications
 from utility.utils import bind_escape_to_close, keep_window_on_top, logger
 
@@ -23,6 +26,8 @@ NOTIFICATION_COLUMNS = (
     ("riga", "Riga", 55, True), ("message", "Message", 270, False),
     ("created_at", "Created", 130, True),
 )
+RAW_YARN_COLUMNS = tuple((key, header) for key, header, _ in COLUMN_SPEC)
+RAW_YARN_NOTIFICATION_PREFIX = "situazione-raw-yarn-available:"
 
 
 def build_resolve_warning(labels: list[str], limit: int = 5) -> str:
@@ -63,15 +68,31 @@ class NotificationsWindow:
         except tk.TclError:
             pass
         win.columnconfigure(0, weight=1)
-        win.rowconfigure(1, weight=1)
-        self._build_filter_bar()
-        self._build_table()
+        win.rowconfigure(0, weight=1)
+        self._build_pages()
         self._build_buttons()
         self.reload()
 
     # ----------------------------------------------------------------- construction
+    def _build_pages(self) -> None:
+        self.notebook = ttk.Notebook(self.win)
+        self.notebook.grid(row=0, column=0, sticky="nsew", padx=8, pady=(8, 0))
+        self.notification_page = ttk.Frame(self.notebook)
+        self.raw_yarn_page = ttk.Frame(self.notebook)
+        self.notebook.add(self.notification_page, text="Notifications")
+        self.notebook.add(self.raw_yarn_page, text="Filato disponibile")
+        self.notification_page.columnconfigure(0, weight=1)
+        self.notification_page.rowconfigure(1, weight=1)
+        self.raw_yarn_page.columnconfigure(0, weight=1)
+        self.raw_yarn_page.rowconfigure(1, weight=1)
+
+        self._build_filter_bar()
+        self._build_table()
+        self._build_raw_yarn_table()
+        self.notebook.bind("<<NotebookTabChanged>>", lambda _event: self._reload_raw_yarn_tree())
+
     def _build_filter_bar(self) -> None:
-        bar = ttk.Frame(self.win)
+        bar = ttk.Frame(self.notification_page)
         bar.grid(row=0, column=0, sticky="ew", padx=8, pady=(8, 0))
         ttk.Label(bar, text="Category:").pack(side="left")
         self.category_var = tk.StringVar(value="All")
@@ -81,34 +102,89 @@ class NotificationsWindow:
         self.category_combo.bind("<<ComboboxSelected>>", lambda _event: self.reload())
 
     def _build_table(self) -> None:
-        self.tree = ttk.Treeview(self.win, columns=[c[0] for c in NOTIFICATION_COLUMNS], show="headings")
+        self.tree = ttk.Treeview(self.notification_page, columns=[c[0] for c in NOTIFICATION_COLUMNS], show="headings")
         for col, title, width, centred in NOTIFICATION_COLUMNS:
             self.tree.heading(col, text=title)
             self.tree.column(col, width=width, anchor="center" if centred else "w")
-        self.tree.grid(row=1, column=0, columnspan=5, sticky="nsew", padx=8, pady=8)
+        self.tree.grid(row=1, column=0, sticky="nsew", padx=8, pady=8)
         self.tree.tag_configure("evenrow", background="#ffffff")
         self.tree.tag_configure("oddrow", background="#eef4fb")
 
+    def _build_raw_yarn_table(self) -> None:
+        ttk.Label(
+            self.raw_yarn_page,
+            text="Colors waiting for yarn with matching yarn now available in Magazino Filato.",
+        ).grid(row=0, column=0, sticky="w", padx=8, pady=(8, 0))
+        frame = ttk.Frame(self.raw_yarn_page)
+        frame.grid(row=1, column=0, sticky="nsew", padx=8, pady=8)
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        columns = [key for key, _ in RAW_YARN_COLUMNS]
+        self.raw_yarn_tree = ttk.Treeview(frame, columns=columns, show="headings")
+        for key, title in RAW_YARN_COLUMNS:
+            self.raw_yarn_tree.heading(key, text=title)
+            self.raw_yarn_tree.column(key, width=190 if key in {"comment", "raw_yarn_match", "new_comment"} else 115,
+                                      anchor="w", stretch=False)
+        self.raw_yarn_tree.tag_configure("evenrow", background="#ffffff")
+        self.raw_yarn_tree.tag_configure("oddrow", background="#eef4fb")
+        vertical = ttk.Scrollbar(frame, orient="vertical", command=self.raw_yarn_tree.yview)
+        horizontal = ttk.Scrollbar(frame, orient="horizontal", command=self.raw_yarn_tree.xview)
+        self.raw_yarn_tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        self.raw_yarn_tree.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        ttk.Button(self.raw_yarn_page, text="Refresh table", command=self._reload_raw_yarn_tree).grid(
+            row=2, column=0, sticky="e", padx=8, pady=(0, 8),
+        )
+
     def _build_buttons(self) -> None:
-        win = self.win
-        ttk.Button(win, text="Mark Resolved", command=self.resolve_selected).grid(row=2, column=0, sticky="w", padx=8, pady=(0, 8))
-        ttk.Button(win, text="Snooze 24h", command=self.snooze_selected).grid(row=2, column=1, padx=8, pady=(0, 8))
-        ttk.Button(win, text="Extract to Excel", command=self.export_excel).grid(row=2, column=2, padx=8, pady=(0, 8))
-        self.refresh_button = ttk.Button(win, text="Refresh", command=self.refresh_from_sources)
-        self.refresh_button.grid(row=2, column=3, padx=8, pady=(0, 8))
-        ttk.Button(win, text="Close", command=win.destroy).grid(row=2, column=4, sticky="e", padx=8, pady=(0, 8))
+        bar = ttk.Frame(self.notification_page)
+        bar.grid(row=2, column=0, sticky="ew", padx=8, pady=(0, 8))
+        ttk.Button(bar, text="Mark Resolved", command=self.resolve_selected).pack(side="left")
+        ttk.Button(bar, text="Snooze 24h", command=self.snooze_selected).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text="Extract to Excel", command=self.export_excel).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text="Close", command=self.win.destroy).pack(side="right")
+        self.refresh_button = ttk.Button(bar, text="Refresh", command=self.refresh_from_sources)
+        self.refresh_button.pack(side="right", padx=(0, 8))
 
     # ----------------------------------------------------------------- actions
     def reload(self) -> None:
         """Show the open notifications of the chosen category and update the badge."""
         self.tree.delete(*self.tree.get_children())
-        for index, item in enumerate(self._store.list_open(self.category_var.get())):
+        items = [
+            item for item in self._store.list_open(self.category_var.get())
+            if not str(item.get("key", "")).startswith(RAW_YARN_NOTIFICATION_PREFIX)
+        ]
+        for index, item in enumerate(items):
             self.tree.insert(
                 "", "end", iid=item["key"],
                 values=tuple(item.get(col, "Other" if col == "category" else "") for col, *_ in NOTIFICATION_COLUMNS),
                 tags=("oddrow" if index % 2 else "evenrow",),
             )
+        self._reload_raw_yarn_tree()
         self._on_changed()
+
+    def _reload_raw_yarn_tree(self) -> None:
+        self.raw_yarn_tree.delete(*self.raw_yarn_tree.get_children())
+        situation_tab = self._get_situation_tab()
+        frame = getattr(situation_tab, "current_df", None) if situation_tab is not None else None
+        if not isinstance(frame, pd.DataFrame) or frame.empty or "raw_yarn_match" not in frame.columns:
+            return
+        comment = frame.get("comment", pd.Series("", index=frame.index))
+        waiting = comment.fillna("").astype(str).str.strip().str.upper().str.startswith("PG-X")
+        available = frame["raw_yarn_match"].fillna("").astype(str).str.strip().ne("")
+        rows = frame.loc[waiting & available].reindex(columns=[key for key, _ in RAW_YARN_COLUMNS], fill_value="").copy()
+        for key, _, kind in COLUMN_SPEC:
+            if kind == "date" and key in rows.columns:
+                original = rows[key].fillna("").astype(str)
+                parsed = pd.to_datetime(rows[key], errors="coerce")
+                formatted = parsed.dt.strftime("%d/%m/%Y")
+                rows[key] = formatted.where(parsed.notna(), original)
+        for index, values in enumerate(rows.itertuples(index=False, name=None)):
+            self.raw_yarn_tree.insert(
+                "", "end", values=tuple("" if pd.isna(value) else value for value in values),
+                tags=("oddrow" if index % 2 else "evenrow",),
+            )
 
     def refresh_from_sources(self) -> None:
         situation_tab = self._get_situation_tab()

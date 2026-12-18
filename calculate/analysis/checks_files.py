@@ -52,7 +52,9 @@ def _unique_partita_column(table: RawTable, indexes=None) -> str | None:
         column = table.column("PARTITADFM")
         if column is None:
             return None
-        values = to_text(table.frame.loc[indexes, column] if indexes is not None else table.frame[column])
+        # The whole column, like every other source: an identifier that also appears in a row that is not listed does not
+        # point at one row, so the Excel row number is used instead.
+        values = to_text(table.frame[column])
         values = values.str.casefold().str.replace(r"\.0+$", "", regex=True)
         populated = values[values != ""]
         return column if not populated.empty and not populated.duplicated().any() else None

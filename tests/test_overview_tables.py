@@ -273,7 +273,7 @@ def _reference_anomalies(df):
         articolo = str(row.get("articolo", "") or "").strip()
         if not articolo:
             continue
-        issue = price_issue(row.get("prezzo"), row.get("prezzo_lisini"), available)
+        issue = price_issue(row.get("prezzo"), row.get("prezzo_lisini"), available, row.get("cliente"))
         if issue:
             out.append((articolo, clean_text(row.get("codice", "")), issue))
     return out

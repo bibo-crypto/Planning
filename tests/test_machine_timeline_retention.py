@@ -17,6 +17,7 @@ from calculate import situazione
 from gui.tabs import overview_tab
 from gui.tabs.machine_timeline_tab import MachineTimelineTab
 from gui.tabs.overview_tab import OverviewTab
+from gui.tabs.situazione_tab import COLUMN_SPEC
 from tests import test_startup_pages as startup
 
 start_app = startup.start_app                    # the real-application fixture of the startup tests
@@ -342,3 +343,77 @@ def test_the_qc_card_opens_a_ticket_with_a_bagno_column_and_follows_the_machines
     tree = _find(tickets[-1], ttk.Treeview)
     assert "bagno" in tree["columns"] and len(tree.get_children()) == 3
     tickets[-1].destroy()
+
+
+def test_overview_no_longer_shows_the_ritardo_consegna_ticket(start_app):
+    app, errors, _shown = start_app()
+    assert errors == []
+    overview = app._overview_tab
+    overview.refresh(force=True)
+
+    labels = []
+    for card in overview._cards_frame.winfo_children():
+        labels.extend(
+            child.cget("text") for child in card.winfo_children()
+            if isinstance(child, ttk.Label)
+        )
+    assert not any("Ritardo Consegna" in str(label) for label in labels)
+
+
+def test_available_yarn_ticket_is_on_overview_with_situazione_column_order(start_app):
+    app, errors, _shown = start_app()
+    assert errors == []
+    overview = app._overview_tab
+    app._situazione_tab.current_df = pd.DataFrame([
+        {
+            "cliente": "MED", "articolo": "A1", "titolo": "Cotton",
+            "codice": "C1", "colore": "RED", "partita": "P1", "ordine": "O1",
+            "riga": 1, "comment": "PG-X: waiting", "raw_yarn_match": "A1 / L1",
+        },
+        {"cliente": "MED", "colore": "BLUE", "comment": "PG-X: waiting", "raw_yarn_match": ""},
+        {"cliente": "MED", "colore": "GREEN", "comment": "ready", "raw_yarn_match": "A3 / L3"},
+    ])
+    overview.refresh(force=True)
+
+    card = next(
+        card for card in overview._cards_frame.winfo_children()
+        if any(isinstance(child, ttk.Label) and child.cget("text") == "🧶 Filato disponibile"
+               for child in card.winfo_children())
+    )
+    labels = [child.cget("text") for child in card.winfo_children() if isinstance(child, ttk.Label)]
+    assert labels[1] == "1"
+    assert card.cget("style") == "Overview.DangerBorderCard.TFrame"
+    style = ttk.Style(app)
+    assert style.lookup("Overview.DangerBorderCard.TFrame", "bordercolor") == "#ef4444"
+    assert style.lookup("Overview.DangerBorderCard.TFrame", "relief") == "flat"
+    assert style.lookup("Overview.DangerBorderCard.TFrame", "darkcolor") == "#fff7ed"
+    before = {str(child) for child in overview.winfo_children() if isinstance(child, tk.Toplevel)}
+    card.event_generate("<Button-1>")
+    app.update()
+    ticket = next(
+        child for child in overview.winfo_children()
+        if isinstance(child, tk.Toplevel) and str(child) not in before
+    )
+    tree = _find(ticket, ttk.Treeview)
+    removed_columns = {
+        "prezzo", "prezzo_lisini", "densita", "data", "delivery_date", "consegna",
+        "cq", "tinto", "old_comment", "planedate", "data_qualita", "data_uscita",
+        "custom", "days_in_qc", "ritardo_consegna",
+    }
+    expected_columns = [(key, header) for key, header, _ in COLUMN_SPEC if key not in removed_columns]
+    assert list(tree["columns"]) == [key for key, _ in expected_columns]
+    assert [tree.heading(key, "text") for key, _ in expected_columns] == [header for _, header in expected_columns]
+    values = dict(zip(tree["columns"], tree.item(tree.get_children()[0], "values")))
+    assert values["partita"] == "P1" and values["raw_yarn_match"] == "A1 / L1"
+    assert not removed_columns.intersection(tree["columns"])
+    ticket.destroy()
+
+    app._situazione_tab.current_df = pd.DataFrame()
+    overview.refresh(force=True)
+    zero_card = next(
+        card for card in overview._cards_frame.winfo_children()
+        if any(isinstance(child, ttk.Label) and child.cget("text") == "🧶 Filato disponibile"
+               for child in card.winfo_children())
+    )
+    assert zero_card.winfo_children()[1].cget("text") == "0"
+    assert zero_card.cget("style") == "Overview.Card.TFrame"

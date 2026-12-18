@@ -167,39 +167,9 @@ class SituationRefreshMixin:
         )
         self._load_table_from_db()
     def _notify_raw_yarn_available(self) -> None:
-        """Fire a notification for every row whose Filato Disponibile
-        (raw_yarn_match) column has a real match -- yarn that a PG-X-
-        flagged color was waiting for is now available in Magazino Filato.
-        Keyed by partita so re-runs update/replace the same notice rather
-        than piling up duplicates while the match is still there. Resolve
-        notices for partitas that no longer have a valid match."""
+        """Close legacy yarn-available notifications; current matches are shown in Notifications' table."""
         prefix = "situazione-raw-yarn-available:"
-        if self.current_df.empty or "raw_yarn_match" not in self.current_df.columns:
-            matched = self.current_df.iloc[0:0]
-        else:
-            matched = self.current_df[
-                self.current_df["raw_yarn_match"].astype(str).str.strip() != ""
-            ]
-        matched_rows = [
-            row for _, row in matched.iterrows()
-            if str(row.get("partita", "")).strip()
-        ]
-        current_keys = {
-            f"{prefix}{str(row.get('partita', '')).strip()}" for row in matched_rows
-        }
-        notifications.resolve_missing(prefix, current_keys)
-        if not self._on_notification:
-            return
-        for row in matched_rows:
-            partita = str(row.get("partita", "")).strip()
-            self._on_notification(
-                f"{prefix}{partita}",
-                "Filato disponibile per un colore in attesa",
-                f"Partita {partita} (Bagno {row.get('bagno', '')}, Articolo {row.get('articolo', '')}): "
-                f"filato disponibile in Magazino — {row.get('raw_yarn_match', '')}.",
-                "Situazione Generale", "medium",
-                partita, row.get("ordine", ""), row.get("riga", ""),
-            )
+        notifications.resolve_missing(prefix, set())
     def _notify_abbina_pending(self, suggestions: pd.DataFrame | None = None) -> None:
         """Fire one aggregate notification when the "Da abbinare" matching
         window (see _open_abbina) currently has suggestions waiting --
@@ -378,6 +348,11 @@ class SituationRefreshMixin:
             expected = biglietti_exporter.apply_machine_surcharge(base, row.get("mc", ""))
             current_num = business_logic.parse_price(row.get("prezzo", ""))
             expected_num = business_logic.parse_price(expected)
+            cliente = row.get("cliente", "")
+            listini_client = business_logic.is_price_list_client(cliente)
+            if used_category and not listini_client:
+                expected = ""
+                expected_num = None
             article = str(row.get("articolo", "")).strip()
             code = str(row.get("codice", "")).strip()
             colore = str(row.get("colore", "")).strip()
@@ -391,7 +366,7 @@ class SituationRefreshMixin:
                 identity = f"{article}:{code}:{partita_col}"
                 missing_key = f"situazione-price-missing:{identity}"
                 category_key = f"situazione-price-category-fallback:{identity}"
-                if used_category and expected_num is not None:
+                if used_category and expected_num is not None and listini_client:
                     level_text = f", livello {float(level):g}" if level is not None else ""
                     pending.append((
                         "add", category_key, "Prezzo Listini da Category",
@@ -401,7 +376,7 @@ class SituationRefreshMixin:
                 else:
                     pending.append(("resolve", category_key))
                 if expected_num is None:
-                    if current_num in (None, 0.0):
+                    if current_num in (None, 0.0) or not listini_client:
                         pending.append(("resolve", missing_key))
                     else:
                         pending.append((

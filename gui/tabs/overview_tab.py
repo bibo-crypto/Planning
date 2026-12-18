@@ -50,6 +50,7 @@ from utility import notifications
 import calculate.situazione as business_logic
 from utility.ui_thread import post_to_ui
 from gui.tree_fit import TableModel, debounced, fit_columns
+from gui.tabs.situazione_tab import COLUMN_SPEC
 from utility.utils import logger
 
 
@@ -82,6 +83,11 @@ READY_MARK = "pronto da spedire"
 SHORTAGE_MARK = "PG-X"
 DELIVERY_ALERT_DAYS = 3
 QUALITY_READY_CODES = {"AA", "AC", "AU", "AT"}
+AVAILABLE_YARN_HIDDEN_COLUMNS = {
+    "prezzo", "prezzo_lisini", "densita", "data", "delivery_date", "consegna",
+    "cq", "tinto", "old_comment", "planedate", "data_qualita", "data_uscita",
+    "custom", "days_in_qc", "ritardo_consegna",
+}
 HEADERS_IT = {
     "cliente": "Cliente", "colore": "Colore", "titolo": "Titolo",
     "articolo": "Articolo", "codice": "Codice", "ordine": "Ordine",
@@ -538,6 +544,10 @@ class OverviewTab(ttk.Frame):
                         font=("Segoe UI", 20, "bold"))
         style.configure("Overview.DangerCardValue.TLabel", background="#fff7ed", foreground="#c62828",
                 font=("Segoe UI", 20, "bold"))
+        style.configure(
+            "Overview.DangerBorderCard.TFrame", background="#fff7ed", relief="flat",
+            borderwidth=1, bordercolor="#ef4444", lightcolor="#fff7ed", darkcolor="#fff7ed",
+        )
 
         toolbar = ttk.Frame(self)
         toolbar.pack(side="top", fill="x", padx=12, pady=(10, 4))
@@ -864,6 +874,14 @@ class OverviewTab(ttk.Frame):
             shortage_df = df.loc[shortage_mask].copy()
             if "raw_yarn_match" not in shortage_df.columns:
                 shortage_df["raw_yarn_match"] = ""
+        available_yarn_df = df.iloc[0:0].copy()
+        if not df.empty and {"comment", "raw_yarn_match"}.issubset(df.columns):
+            waiting_for_yarn = df["comment"].fillna("").astype(str).str.strip().str.upper().str.startswith("PG-X")
+            yarn_available = df["raw_yarn_match"].fillna("").astype(str).str.strip().ne("")
+            available_yarn_df = df.loc[waiting_for_yarn & yarn_available].reindex(
+                columns=[key for key, _, _ in COLUMN_SPEC if key not in AVAILABLE_YARN_HIDDEN_COLUMNS],
+                fill_value="",
+            ).copy()
         # "Colori pronti" means: quality is completed with a ready code,
         # more than three days have passed since the quality date, and no
         # warehouse exit/invoice has been recorded yet.  Do not rely only on
@@ -889,29 +907,8 @@ class OverviewTab(ttk.Frame):
         copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
         check_df = business_logic.build_qc_queue(df, business_logic.completed_bagno_keys(copertura))
 
-        # Delivery alert: include overdue orders and orders due within the
-        # next DELIVERY_ALERT_DAYS days, while excluding already shipped rows.
-        # The current situation data stores dates as ISO strings, so parse them
-        # explicitly instead of comparing display text.
-        delivery_df = df.iloc[0:0].copy()
-        if not df.empty:
-            is_elvy = df.get("cliente", pd.Series("", index=df.index)).astype(str).str.upper().isin({"ELVY", "3009", "3009.0"})
-            derived_dates = pd.to_datetime(df.get("delivery_date", pd.Series(index=df.index)), errors="coerce")
-            original_dates = pd.to_datetime(df.get("consegna", pd.Series(index=df.index)), errors="coerce")
-            due_dates = original_dates.where(~is_elvy, derived_dates)
-            today = pd.Timestamp.now().normalize()
-            deadline = today + pd.Timedelta(days=DELIVERY_ALERT_DAYS)
-            # Delivery risk is limited to batches still queued in quality
-            # (C.Q = OO), as requested. Include overdue and due-within-window
-            # rows, but never rows already shipped.
-            not_shipped = ~df.get("new_comment", pd.Series("", index=df.index)).str.casefold().eq("spedita")
-            still_in_quality = df.get("cq", pd.Series("", index=df.index)).astype(str).str.strip().eq("OO")
-            due_mask = due_dates.notna() & due_dates.le(deadline) & not_shipped & still_in_quality
-            delivery_df = df.loc[due_mask].copy()
-            delivery_df["days_to_delivery"] = (due_dates.loc[due_mask] - today).dt.days
-            delivery_df = delivery_df.sort_values("days_to_delivery")
-
         n_shortage_colors = shortage_df["colore"].nunique() if not shortage_df.empty else 0
+        n_available_yarn_colors = available_yarn_df["colore"].nunique() if not available_yarn_df.empty else 0
         n_ready_colors = ready_df["colore"].nunique() if not ready_df.empty else 0
         elvy_mask = df.get("cliente", pd.Series("", index=df.index)).astype(str).str.upper().isin({"ELVY", "3009", "3009.0"})
         elvy_df = df.loc[elvy_mask].copy()
@@ -939,22 +936,19 @@ class OverviewTab(ttk.Frame):
         check_cols = ["cliente", "codice", "colore", "titolo", "partita", "bagno", "rocche", "days_in_qc", "new_comment"]
         self._add_card(3, "⚠️ In Q.C", f"{len(check_df):,}", alert=True,
                         on_click=lambda: self._open_data_ticket("In Q.C (tinti, in attesa di controllo qualità / fattura)", check_df, check_cols, "colori_in_qc.xlsx"))
-        delivery_cols = ["cliente", "codice", "colore", "titolo", "partita", "rocche", "delivery_date", "days_to_delivery", "new_comment"]
-        self._add_card(4, "📅 Ritardo Consegna", f"{len(delivery_df):,}", alert=True,
-                        on_click=lambda: self._open_data_ticket(f"Ritardo consegna / entro {DELIVERY_ALERT_DAYS} giorni (C.Q = OO)", delivery_df, delivery_cols, "ordini_urgenti_consegna.xlsx"))
         elvy_cols = ["articolo", "titolo", "codice", "colore", "prezzo", "ordine", "riga", "data",
                      "partita", "rocche", "mc", "comment", "cq", "bagno", "new_comment",
                      "delivery_date", "days_to_delivery"]
-        self._add_card(5, "🎨 Elvy: totale colori", f"{elvy_total_colors:,}",
+        self._add_card(4, "🎨 Elvy: totale colori", f"{elvy_total_colors:,}",
                         on_click=lambda: self._open_data_ticket("Tutti i colori Elvy", elvy_df, elvy_cols, "colori_elvy.xlsx"))
-        self._add_card(6, f"📅 Elvy: entro {DELIVERY_ALERT_DAYS} giorni", f"{elvy_due_colors:,}", alert=elvy_due_colors > 0,
+        self._add_card(5, f"📅 Elvy: entro {DELIVERY_ALERT_DAYS} giorni", f"{elvy_due_colors:,}", alert=elvy_due_colors > 0,
                         on_click=lambda: self._open_data_ticket(f"Elvy: consegna entro {DELIVERY_ALERT_DAYS} giorni", elvy_due_df, elvy_cols, "elvy_entro_giorni.xlsx"))
 
         price_change_df = self._price_change_df()
         price_anomalies_df, price_problem_colors = price_error_card(df)
         price_anomalies_cols = ["cliente", "articolo", "codice", "colore", "prezzo", "prezzo_lisini", "ordine", "riga", "partita_colore", "bagno", "mc", "issue"]
         self._add_card(
-            7, "💲 Errori Prezzo — colori", str(price_problem_colors),
+            6, "💲 Errori Prezzo — colori", str(price_problem_colors),
             alert=price_problem_colors > 0,
             on_click=lambda: self._open_data_ticket(
                 "Errori Prezzo (Situazione Generale)", price_anomalies_df,
@@ -963,7 +957,7 @@ class OverviewTab(ttk.Frame):
         )
         price_change_cols = ["CLARTICOLO", "CLCOLORE", "CLDESCR", "CATEGORY", "old_price", "new_price", "pct_change", "changed_on", "issue"]
         self._add_card(
-            8, "⚠ Price Changes", f"{len(price_change_df):,}",
+            7, "⚠ Price Changes", f"{len(price_change_df):,}",
             alert=len(price_change_df) > 0, danger=len(price_change_df) > 0,
             on_click=lambda: self._open_data_ticket("Price Changes (Listini)", price_change_df, price_change_cols, "price_changes.xlsx"),
         )
@@ -973,11 +967,28 @@ class OverviewTab(ttk.Frame):
         ]
         late_count = int((critical_df["critical_status"] == "LATE").sum()) if not critical_df.empty else 0
         self._add_card(
-            9, "🔴 Colori critici", f"{len(critical_df):,}",
+            8, "🔴 Colori critici", f"{len(critical_df):,}",
             alert=late_count == 0 and len(critical_df) > 0, danger=late_count > 0,
             on_click=lambda: self._open_data_ticket(
                 "Colori critici vicino/scaduti alla consegna",
                 critical_df, critical_cols, "colori_critici_consegna.xlsx",
+            ),
+        )
+        available_yarn_columns = [
+            key for key, _, _ in COLUMN_SPEC if key not in AVAILABLE_YARN_HIDDEN_COLUMNS
+        ]
+        available_yarn_headers = {
+            key: header for key, header, _ in COLUMN_SPEC if key in available_yarn_columns
+        }
+        self._add_card(
+            9, "🧶 Filato disponibile", f"{n_available_yarn_colors:,}",
+            alert=n_available_yarn_colors > 0,
+            danger=n_available_yarn_colors > 0,
+            red_border=n_available_yarn_colors > 0,
+            on_click=lambda: self._open_data_ticket(
+                "Filato disponibile per colori in attesa",
+                available_yarn_df, available_yarn_columns, "filato_disponibile.xlsx",
+                column_headers=available_yarn_headers,
             ),
         )
 
@@ -1229,9 +1240,12 @@ class OverviewTab(ttk.Frame):
         return detect_price_anomalies(base_df, min_pct_change=10.0)
 
     def _add_card(self, col: int, title: str, value: str, alert: bool = False, danger: bool = False,
-                  on_click=None) -> None:
+                  red_border: bool = False, on_click=None) -> None:
         """Add one dashboard card (title, value, alert/danger styling) at its grid position, five per row; clicking it runs on_click."""
-        card_style = "Overview.AlertCard.TFrame" if alert else "Overview.Card.TFrame"
+        card_style = (
+            "Overview.DangerBorderCard.TFrame" if red_border
+            else "Overview.AlertCard.TFrame" if alert else "Overview.Card.TFrame"
+        )
         title_style = "Overview.AlertCardTitle.TLabel" if alert else "Overview.CardTitle.TLabel"
         value_style = "Overview.DangerCardValue.TLabel" if danger else ("Overview.AlertCardValue.TLabel" if alert else "Overview.CardValue.TLabel")
         card = ttk.Frame(self._cards_frame, style=card_style, padding=(14, 12))
@@ -1256,7 +1270,8 @@ class OverviewTab(ttk.Frame):
                 widget.configure(cursor="hand2")
                 widget.bind("<Button-1>", lambda _event, cb=on_click: cb())
 
-    def _open_data_ticket(self, title: str, df: pd.DataFrame, cols: list[str], export_filename: str) -> None:
+    def _open_data_ticket(self, title: str, df: pd.DataFrame, cols: list[str], export_filename: str,
+                          column_headers: dict[str, str] | None = None) -> None:
         """Generic ticket popup for an Overview card: search/clear toolbar,
         a Treeview in the same column order given, and an Export Excel that
         classifies each column's format from its own data -- the same
@@ -1281,6 +1296,7 @@ class OverviewTab(ttk.Frame):
 
         display_df = _format_display_dates(df, ["data", "consegna", "delivery_date", "tinto", "data_qualita", "data_uscita"])
         available_cols = [c for c in cols if display_df.empty or c in display_df.columns] or cols
+        headers = column_headers or HEADERS_IT
         tree = ttk.Treeview(window, columns=available_cols, show="headings")
         tree.tag_configure("stripe_a", background="#ffffff", foreground="#25364d")
         tree.tag_configure("stripe_b", background="#eef4fb", foreground="#25364d")
@@ -1303,7 +1319,7 @@ class OverviewTab(ttk.Frame):
             render()
 
         for col in available_cols:
-            tree.heading(col, text=HEADERS_IT.get(col, col.capitalize()), anchor="center", command=lambda c=col: sort_col(c))
+            tree.heading(col, text=headers.get(col, col.capitalize()), anchor="center", command=lambda c=col: sort_col(c))
         tree.grid(row=1, column=0, sticky="nsew", padx=10)
         scroll = ttk.Scrollbar(window, orient="vertical", command=tree.yview)
         scroll.grid(row=1, column=1, sticky="ns")
@@ -1332,7 +1348,7 @@ class OverviewTab(ttk.Frame):
                 ).any(axis=1)
                 visible_df = subset_df.loc[mask]
             export_dataframe_typed(
-                visible_df.rename(columns=lambda c: HEADERS_IT.get(c, c.capitalize())),
+                visible_df.rename(columns=lambda c: headers.get(c, c.capitalize())),
                 export_filename, window, sheet_title=title[:31] or "Export",
             )
 

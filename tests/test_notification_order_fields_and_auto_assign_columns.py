@@ -39,11 +39,63 @@ def test_situazione_price_notifications_carry_ordine_and_riga(monkeypatch):
     from gui.tabs.situazione_refresh import SituationRefreshMixin
 
     monkeypatch.setattr(biglietti_exporter, "load_prezzo_lookup", lambda: ({}, None))
-    frame = pd.DataFrame([{"articolo": "C130027S", "codice": "440", "colore": "Blue", "partita": "9001",
+    frame = pd.DataFrame([{"cliente": "MED", "articolo": "C130027S", "codice": "440", "colore": "Blue", "partita": "9001",
                            "prezzo": "3.5", "mc": "", "comment": "", "ordine": "O-1234", "riga": 7.0}])
     _result, pending = SituationRefreshMixin._recompute_prezzo_densita_for_frame(SimpleNamespace(), frame)
     added = [entry for entry in pending if entry[0] == "add"]
     assert added and all(entry[-2:] == ("O-1234", 7.0) for entry in added)
+
+
+def test_missing_listini_price_notifications_are_limited_to_med_and_elvy():
+    from gui.tabs.situazione_refresh import SituationRefreshMixin
+
+    frame = pd.DataFrame([
+        {"cliente": "OTHER", "articolo": "A1", "codice": "1", "colore": "Red", "partita": "P1", "prezzo": "5"},
+        {"cliente": "3004", "articolo": "A2", "codice": "2", "colore": "Blue", "partita": "P2", "prezzo": "5"},
+        {"cliente": "ELVY", "articolo": "A3", "codice": "3", "colore": "Green", "partita": "P3", "prezzo": "5"},
+    ])
+    _, pending = SituationRefreshMixin._recompute_prezzo_densita_for_frame(SimpleNamespace(), frame, price_lookup={})
+
+    missing = [entry for entry in pending if entry[0] == "add" and entry[2] == "Prezzo Listini mancante"]
+    assert [entry[6] for entry in missing] == ["P2 (Blue)", "P3 (Green)"]
+
+
+def test_non_price_list_customers_do_not_compare_order_prices_to_category_fallback(monkeypatch):
+    import exporters.biglietti_exporter as biglietti_exporter
+    from gui.tabs.situazione_refresh import SituationRefreshMixin
+
+    monkeypatch.setattr(
+        biglietti_exporter, "prezzo_match_for",
+        lambda *_args: (5.0, True, "MED-Cottone", 66),
+    )
+    frame = pd.DataFrame([
+        {"cliente": "OTHER", "articolo": "A1", "codice": "1", "partita": "P1", "prezzo": "8"},
+        {"cliente": "MED", "articolo": "A2", "codice": "2", "partita": "P2", "prezzo": "8"},
+    ])
+    result, pending = SituationRefreshMixin._recompute_prezzo_densita_for_frame(
+        SimpleNamespace(), frame, price_lookup={}
+    )
+
+    additions = [entry for entry in pending if entry[0] == "add"]
+    assert result["prezzo_lisini"].tolist() == ["", 5.0]
+    assert all(entry[6] != "P1" for entry in additions)
+    assert any(entry[2] == "Color price differs from Prezzi" and entry[6] == "P2" for entry in additions)
+
+
+def test_price_refresh_resolves_old_missing_listini_alerts_for_other_customers(store):
+    from gui.tabs.situazione_refresh import SituationRefreshMixin
+
+    store.add("situazione-price-missing:A1:1:P1", "Prezzo Listini mancante", "old", "Situazione Generale")
+    frame = pd.DataFrame([
+        {"cliente": "OTHER", "articolo": "A1", "codice": "1", "partita": "P1", "prezzo": "5"},
+    ])
+    _, pending = SituationRefreshMixin._recompute_prezzo_densita_for_frame(
+        SimpleNamespace(), frame, price_lookup={}
+    )
+    SituationRefreshMixin._sync_price_notifications(pending, persist_additions=True)
+
+    assert store.list_open() == []
+    assert store.list_all()[0]["resolved"] is True
 
 
 def test_auto_assign_preview_columns_follow_situazione_generale_order():
@@ -82,10 +134,7 @@ def test_price_notification_sync_resolves_old_issues_and_keeps_current_and_other
     ], persist_additions=True)
 
     open_keys = {item["key"] for item in store.list_open()}
-    assert open_keys == {
-        "situazione-price-mismatch:current",
-        "situazione-raw-yarn-available:batch",
-    }
+    assert open_keys == {"situazione-price-mismatch:current"}
 
 
 def test_refresh_price_notifications_rebuilds_from_sqlite_sources(store, monkeypatch):
@@ -136,7 +185,4 @@ def test_refresh_price_notifications_rebuilds_from_sqlite_sources(store, monkeyp
     assert errors == [None]
     assert set(loaded) == {"wincoint", "dfm", "listini"}
     assert received_lookups == [{("A", "1"): (1, 5.0)}]       # the lookup that was checked is the one used
-    assert {item["key"] for item in store.list_open()} == {
-        "situazione-price-mismatch:new",
-        "situazione-raw-yarn-available:batch",
-    }
+    assert {item["key"] for item in store.list_open()} == {"situazione-price-mismatch:new"}

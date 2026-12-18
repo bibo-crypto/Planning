@@ -268,9 +268,9 @@ def test_the_production_page_shows_machines_months_and_customers(root):
     tab.start()
     assert pump(root, lambda: tab.report is not None)
     machines = rows_of(tab.machine_tree)
-    assert machines[0] == ("MC04", "300", "210,000", "5.6", "4.0%", "76", "15,000")
-    assert machines[1] == ("MC11", "12", "90", "1.0", "0.0%", "", "900")
-    assert list(tab.machine_tree["columns"]) == ["machine", "runs", "kg", "manual", "redye", "water", "consume_acqua"]
+    assert machines[0] == ("MC04", "300", "210,000", "4.0%", "76", "15,000")
+    assert machines[1] == ("MC11", "12", "90", "0.0%", "", "900")
+    assert list(tab.machine_tree["columns"]) == ["machine", "runs", "kg", "redye", "water", "consume_acqua"]
     assert list(tab.month_tree["columns"]) == ["month", "runs", "kg", "redye", "water", "consume_acqua"]
     assert list(tab.customer_tree["columns"]) == ["customer", "runs", "kg", "redye", "water", "consume_acqua"]
     assert rows_of(tab.month_tree)[0][0] == "All months" and rows_of(tab.month_tree)[2][:2] == ("2026-10", "79")
@@ -475,8 +475,8 @@ def test_choosing_a_month_shows_that_months_machines_and_customers(root):
     tab = production_tab(root)
     select_month(root, tab, "2026-10")
     machines = {row[0]: row for row in rows_of(tab.machine_tree)}
-    assert machines["MC04"][1] == "100" and machines["MC04"][2] == "73,597" and machines["MC04"][4] == "2.0%"
-    assert machines["MC04"][6] == "5,000,000"
+    assert machines["MC04"][1] == "100" and machines["MC04"][2] == "73,597" and machines["MC04"][3] == "2.0%"
+    assert machines["MC04"][5] == "5,000,000"
     customers = {row[0]: row for row in rows_of(tab.customer_tree)}
     assert customers["MED"][1:] == ("150", "15,000", "4.0%", "77", "6,000,000")
     assert "2026-10" in tab.machine_title.get() and "2026-10" in tab.customer_title.get()
@@ -488,7 +488,7 @@ def test_only_machines_without_monthly_runs_are_listed_with_zeros_and_greyed(roo
     select_month(root, tab, "2026-10")
     machines = {tab.machine_tree.item(i, "values")[0]: i for i in tab.machine_tree.get_children()}
     assert set(machines) == {"MC04", "MC11"}                                          # MC11 did not run in October
-    assert tab.machine_tree.item(machines["MC11"], "values") == ("MC11", "0", "0", "0.0", "0.0%", "0", "0")
+    assert tab.machine_tree.item(machines["MC11"], "values") == ("MC11", "0", "0", "0.0%", "0", "0")
     assert "idle" in tab.machine_tree.item(machines["MC11"], "tags") and "idle" not in tab.machine_tree.item(machines["MC04"], "tags")
     assert names(tab.customer_tree) == ["MED"]
 

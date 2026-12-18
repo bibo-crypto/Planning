@@ -164,6 +164,15 @@ def test_dfm_implausible_dates_are_found_but_normal_dates_are_not(tmp_path):
     assert found[0].items[0] == {"PARTITADFM": "11", "Detail": "Disposizione 2, DATA_CLIENTE = 30/10/2204"}
 
 
+def test_dfm_warning_uses_the_row_number_when_the_partita_repeats_in_a_row_that_is_not_listed(tmp_path):
+    rows = [DFM_HEADER,
+            ["1", "11", "A1", "M", "05/01/2026", "20/01/2026", "30/01/2026"],      # same PARTITADFM, normal dates
+            ["2", "11", "A1", "M", "05/01/2026", "20/01/2026", "30/10/2204"]]      # the only row that is warned about
+    found = checks_files.check_dfm_dates(table(tmp_path, "dfm", rows), SETTINGS)
+    assert found[0].examples == ("row 3: Disposizione 2, DATA_CLIENTE = 30/10/2204",)
+    assert "PARTITADFM" not in found[0].items[0] and found[0].items[0]["Excel row"] == 3
+
+
 def test_dfm_warning_uses_row_numbers_when_warned_partita_ids_repeat(tmp_path):
     rows = [DFM_HEADER,
             ["2", "11", "A1", "M", "05/01/2026", "20/01/2026", "30/10/2204"],

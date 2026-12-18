@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
@@ -294,6 +295,29 @@ def write_version(target: Path, version: str) -> None:
         raise RuntimeError("version.txt verification failed")
 
 
+def health_marker_path() -> Path:
+    """Where Planning writes its start-up marker: a file in the user's Planning data folder (%LOCALAPPDATA%\\Planning\\update_health).
+
+    Planning runs with normal user rights even when this updater is elevated, and a folder inside the user's own profile gives it
+    write access (the folder inherits the profile's permissions, unlike a mkdtemp() folder).  The name carries this process id,
+    so two updates can never mistake each other's marker."""
+    return local_data_dir() / "update_health" / f"planning_started_{os.getpid()}.ok"
+
+
+def _remove_health_marker(health: Path) -> None:
+    try:
+        health.unlink(missing_ok=True)
+        health.parent.rmdir()                                      # only succeeds when nothing else is waiting in it
+    except OSError:
+        pass
+
+
+def must_refuse_without_admin(platform: str, elevated: bool) -> bool:
+    """An update always needs administrator rights on Windows; the updater does not start without them (it is normally started
+    through the UAC prompt by Planning, so this only stops a manual start of PlanningUpdater.exe without administrator rights)."""
+    return platform == "win32" and not elevated
+
+
 def is_elevated() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
@@ -424,7 +448,9 @@ def run(args: argparse.Namespace) -> int:
     target = Path(args.install_dir).resolve()
     backup = Path(args.backup_dir).resolve()
     stage = Path(tempfile.mkdtemp(prefix="PlanningUpdater_"))
-    health = stage / "planning_started.ok"
+    # NOT inside `stage`: mkdtemp gives that folder an owner-only ACL, and Planning is started with normal user rights (through the
+    # shell) by this elevated updater, so it could not write its marker there ("Permission denied: planning_started.ok").
+    health = health_marker_path()
     backup_ready = changed = False
     try:
         if cancel and cancel.exists():
@@ -466,6 +492,7 @@ def run(args: argparse.Namespace) -> int:
         return 1
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+        _remove_health_marker(health)
 
 
 def main() -> int:
@@ -478,7 +505,14 @@ def main() -> int:
     parser.add_argument("--log")
     parser.add_argument("--started-marker")
     parser.add_argument("--cancel-marker")
-    return run(parser.parse_args())
+    args = parser.parse_args()
+    if must_refuse_without_admin(sys.platform, is_elevated()):
+        logger = configure_logging(log_path(args.log))
+        logger.error("PlanningUpdater was started without administrator rights; nothing was changed")
+        show_message("Planning update", "The update needs administrator rights, so nothing was changed.\n\n"
+                                        "Start the update again from Planning and approve the Windows administrator prompt.")
+        return 3
+    return run(args)
 
 
 if __name__ == "__main__":

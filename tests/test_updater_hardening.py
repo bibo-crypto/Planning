@@ -505,3 +505,72 @@ def test_the_updater_is_started_without_the_users_python_variables(tmp_path, mon
     monkeypatch.setattr(updater.subprocess, "Popen", lambda args, **kw: seen.update(kw))
     updater._start_updater(tmp_path / "PlanningUpdater.exe", [], elevated=False)
     assert "PYTHONHOME" not in seen["env"] and "PYTHONPATH" not in seen["env"] and seen["env"]["PYTHONNOUSERSITE"] == "1"
+
+
+# ------------------------------------------------------------------ health marker location / administrator rights
+def test_the_health_marker_is_in_the_users_planning_folder_not_in_the_owner_only_temp_stage(tmp_path):
+    path = um.health_marker_path()
+    assert path.parent == tmp_path / "local" / "Planning" / "update_health"
+    assert str(os.getpid()) in path.name
+    # the way Planning itself writes it: from the environment variable, as the normal user
+    os.environ[HEALTH_ENV] = str(path)
+    try:
+        assert write_update_health_marker() == path and path.is_file()
+    finally:
+        os.environ.pop(HEALTH_ENV, None)
+    um._remove_health_marker(path)
+    assert not path.exists() and not path.parent.exists()                      # the file and its now-empty folder are removed
+
+
+def test_a_run_waits_for_the_marker_outside_the_temp_stage_and_removes_it_afterwards(tmp_path, isolated, monkeypatch):
+    install = make_install(tmp_path)
+    seen = []
+
+    def launch(exe, working_dir, health, logger):
+        seen.append(health)
+        health.parent.mkdir(parents=True, exist_ok=True)
+        health.write_text("ok")                                                # Planning wrote its marker
+        return True
+
+    monkeypatch.setattr(um, "launch_and_check", launch)
+    assert um.run(args_for(tmp_path, install, make_zip(tmp_path))) == 0
+    assert seen[0] == um.health_marker_path()
+    assert seen[0].parent.name == "update_health" and "PlanningUpdater_" not in str(seen[0])   # never under the mkdtemp() stage
+    assert not seen[0].exists()
+
+
+def test_the_updater_needs_administrator_rights_on_windows_only():
+    assert um.must_refuse_without_admin("win32", False) is True
+    assert um.must_refuse_without_admin("win32", True) is False
+    assert um.must_refuse_without_admin("linux", False) is False               # the tests and CI on other systems are not blocked
+
+
+def test_a_manual_start_of_the_updater_without_administrator_rights_changes_nothing(tmp_path, isolated, monkeypatch):
+    import types
+    install = make_install(tmp_path)
+    before = tree(install)
+    monkeypatch.setattr(um, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(um, "is_elevated", lambda: False)
+    monkeypatch.setattr(um, "run", lambda args: pytest.fail("the update must not run without administrator rights"))
+    monkeypatch.setattr(sys, "argv", ["PlanningUpdater.exe", "--zip", str(make_zip(tmp_path)), "--install-dir", str(install),
+                                      "--backup-dir", str(tmp_path / "bk"), "--version", "2.0.0"])
+    assert um.main() == 3
+    assert tree(install) == before and "administrator rights" in isolated[0][1]
+
+
+def test_every_update_asks_for_administrator_approval_even_when_the_install_folder_is_writable(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    install = tmp_path / "install"
+    install.mkdir()
+    (install / "PlanningUpdater.exe").write_bytes(b"updater-binary")
+    archive = tmp_path / "planning.zip"
+    archive.write_bytes(b"zip-bytes")
+    assert updater._needs_elevation(install) is False                          # the folder IS writable without administrator rights
+    captured = {}
+    monkeypatch.setattr(updater, "_start_updater", lambda path, args, elevated: captured.update(elevated=elevated))
+    launch = updater.install_update(archive, install, "1.4.9")
+    try:
+        assert captured["elevated"] is True and launch.elevated is True
+    finally:
+        import shutil
+        shutil.rmtree(launch.stage_root, ignore_errors=True)
