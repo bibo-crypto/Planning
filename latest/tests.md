@@ -1,15 +1,15 @@
-# tests — SUCCESS
+# tests — FAILURE
 
-- commit: `09bf820` on `main` — Update planning features and hardening
-- run: https://github.com/bibo-crypto/Planning/actions/runs/50389752516
-- event: push   |   report written: 2026-12-18 21:21 UTC
+- commit: `f6a0287` on `main` — Apply latest Claude changes
+- run: https://github.com/bibo-crypto/Planning/actions/runs/50878294701
+- event: push   |   report written: 2026-12-21 19:16 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | success | - |
-| pytest (3.14) | success | - |
+| pytest (3.12) | failure | Run pytest and write JUnit XML |
+| pytest (3.14) | failure | Run pytest and write JUnit XML |
 
 ## pytest
 
