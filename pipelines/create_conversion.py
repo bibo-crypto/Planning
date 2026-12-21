@@ -26,10 +26,11 @@ from exporters.biglietti_exporter import (
     enrich_records,
     export_word,
     export_workbook,
-    load_biglietti_order,
+    load_biglietti_data,
     load_el_kamal_order,
     load_order,
 )
+from exporters.master_formats import FILATO_FILE_NAME
 from pipelines.ordini_elvy import RawYarnMatch, export_filato_full
 
 # customer page -> (ERP customer code, name used by the exporters)
@@ -38,7 +39,6 @@ CUSTOMERS = {
     "med": ("3004", "MED"),
     "el_kamal": ("3019", "EL_KAMAL"),
 }
-FILATO_FILE_NAME = "Filato x Tinturia {customer}.xlsx"   # one file per customer: they share one folder
 
 
 @dataclass(frozen=True)
@@ -51,14 +51,13 @@ class ConversionRequest:
     output_dir: Path
     filato_dir: Path | None = None             # ELVY / MED: write the raw-yarn file there
     shared_excel: Path | None = None           # ELVY / MED: the Show Orders workbook
-    hide_kamal_quantities: bool = True         # EL KAMAL: leave Rocche / KG empty
-    # Columns switched off in the column picker: {sheet title: labels} for the Excel sheets,
-    # and the labels of the customer's own sheet are also left empty on the Word tickets.
+    # The Biglietti page's choice per sheet ({sheet title: SheetChoice}): removed columns are left out of the Excel sheet,
+    # EMPTY ones keep their header with blank cells, and both are left off the Word tickets of the customer's own sheet.
     hidden_columns: Mapping[str, Collection[str]] = field(default_factory=dict)
-    # Biglietti page: ``data_path`` is then the Data Biglietti file and this is the WINCOINT file.
-    # None = the older inputs (an ERP order dump + an optional Dispo-Bagno file).
-    wincoint_path: Path | None = None
-
+    # Biglietti page: ``data_path`` is the Data Biglietti file and it is the ONLY input (``data_biglietti_only``): its Note
+    # column is the order comment and the customer comes from Master Data > Articolo -> Cliente.
+    data_biglietti_only: bool = False
+    # None (and data_biglietti_only False) = the older inputs (an ERP order dump + an optional Dispo-Bagno file).
 
 @dataclass(frozen=True)
 class CommonSources:
@@ -79,21 +78,22 @@ class ConversionResult:
     tickets: int = 0
 
 
-def customer_records(kind: str, data_path: Path, dispo_path: Path | None, wincoint_path: Path | None = None):
+def customer_records(kind: str, data_path: Path, dispo_path: Path | None, data_biglietti_only: bool = False):
     """(records, raw_rows, order_format) of ``kind`` read from the order file.
 
-    With ``wincoint_path`` the order is read from Data Biglietti (``data_path``) completed from
-    WINCOINT, and ``dispo_path`` is not used.
+    With ``data_biglietti_only`` the order is read from Data Biglietti alone (``data_path``): the Note column is the comment
+    and the customer comes from the Articolo (Master Data > Articolo -> Cliente); ``dispo_path`` is not used.
 
     An Ordine Kamal workbook belongs to the EL KAMAL page only; an ERP dump holds every
     customer and is filtered here.  Raises ValueError when the file has no row for the
     customer (or is the wrong kind of file for it)."""
     code, _name = CUSTOMERS[kind]
-    if wincoint_path is not None:
-        records, raw = load_biglietti_order(data_path, wincoint_path)
+    if data_biglietti_only:
+        records, raw = load_biglietti_data(data_path)
         records = [record for record in records if record.customer_code == code]
         if not records:
-            raise ValueError(f"No {CUSTOMERS[kind][1].replace('_', ' ')} rows (customer {code}) found in Data Biglietti + WINCOINT.")
+            raise ValueError(f"No {CUSTOMERS[kind][1].replace('_', ' ')} rows (customer {code}) found in Data Biglietti: "
+                             "check Master Data > Articolo -> Cliente.")
         return records, raw, "BIGLIETTI"
     order_format = detect_order_format(data_path)
     if order_format == "EL_KAMAL":
@@ -112,7 +112,7 @@ def convert_customer(request: ConversionRequest, sources: CommonSources) -> Conv
     """Convert the order of ``request.kind`` and return what was created."""
     if not request.template or not Path(request.template).is_file():
         raise ValueError("Forma Biglietti not found. Select the Biglietti.docx template first.")
-    records, raw, _format = customer_records(request.kind, request.data_path, request.dispo_path, request.wincoint_path)
+    records, raw, _format = customer_records(request.kind, request.data_path, request.dispo_path, request.data_biglietti_only)
     if request.kind == "el_kamal":
         return _convert_kamal(request, records, raw, sources)
     return _convert_shared_customer(request, records, raw, sources)
@@ -123,14 +123,15 @@ def _enrich(records, customer: str, sources: CommonSources, request: ConversionR
         records, customer, codes_map=sources.codes_map, densita_map=sources.densita_map,
         vmm_ratio_map=sources.vmm_ratio_map, price_lookup=sources.price_lookup,
         # Data Biglietti carries the machine of every row: it is not worked out from the cones
-        keep_machine=bool(request is not None and request.wincoint_path),
+        keep_machine=bool(request is not None and request.data_biglietti_only),
     )
 
 
 def _ticket_hidden(request: ConversionRequest) -> dict[str, Collection[str]]:
     """{customer code: labels} for export_word: the choice made for this customer's own sheet."""
     code, customer = CUSTOMERS[request.kind]
-    return {code: request.hidden_columns.get(customer, ())}
+    choice = request.hidden_columns.get(customer, ())
+    return {code: frozenset(choice) | frozenset(getattr(choice, "empty", ()))}
 
 
 def _split_pg_x(records):
@@ -174,7 +175,7 @@ def _convert_shared_customer(request: ConversionRequest, records, raw, sources: 
     if request.filato_dir:
         filato_dir = Path(request.filato_dir)
         filato_dir.mkdir(parents=True, exist_ok=True)
-        filato_file = filato_dir / FILATO_FILE_NAME.format(customer=customer)
+        filato_file = filato_dir / FILATO_FILE_NAME      # the same single file for ELVY and MED: each run replaces it
         matches = [
             RawYarnMatch(articolo=row["Articolo"], titolo=row["Titolo"], partita=row["Partita"],
                          rocce=row["Rocche"], peso=row["Peso"], label=row["تحضير خام"])
@@ -196,10 +197,8 @@ def _convert_kamal(request: ConversionRequest, records, raw, sources: CommonSour
     _enrich(records, "EL_KAMAL", sources, request)
     export_workbook(xlsx, records, raw, include_filato=True, stem=ticket_stem, customer="EL_KAMAL",
                     magazino_summary=sources.magazino_summary,
-                    hide_kamal_quantities=request.hide_kamal_quantities,
                     hidden_columns=request.hidden_columns)
     export_word(docx, request.template, records, stem=ticket_stem,
-                hide_kamal_quantities=request.hide_kamal_quantities,
                 hidden_columns=_ticket_hidden(request))
     return ConversionResult(
         tickets=len(records), files=[xlsx, docx],

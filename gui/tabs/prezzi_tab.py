@@ -548,6 +548,28 @@ class PrezziTab(ttk.Frame):
 
         safe_save_workbook(wb, path)
 
+    PRICE_CHANGE_FORMATS = {"Old Price": "0.00", "New Price": "0.00", "Change %": '+0.0"%";-0.0"%";0.0"%"'}
+
+    @staticmethod
+    def _price_changes_export_frame(anomalies: pd.DataFrame, columns, labels) -> pd.DataFrame:
+        """The Price Changes table as the window shows it: the same columns in the same order, prices rounded to 2 decimals
+        and the change to 1 (the numbers stay numbers; ``_write_price_changes`` gives them the window's number format)."""
+        frame = anomalies.reindex(columns=list(columns)).copy()
+        for column, decimals in (("old_price", 2), ("new_price", 2), ("pct_change", 1)):
+            frame[column] = pd.to_numeric(frame[column], errors="coerce").round(decimals)
+        return frame.rename(columns=labels)
+
+    @classmethod
+    def _write_price_changes(cls, path: str, export_df: pd.DataFrame) -> None:
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            export_df.to_excel(writer, index=False, sheet_name="Price Changes")
+            sheet = writer.sheets["Price Changes"]
+            for index, name in enumerate(export_df.columns, start=1):
+                fmt = cls.PRICE_CHANGE_FORMATS.get(name)
+                if fmt:
+                    for row in range(2, sheet.max_row + 1):
+                        sheet.cell(row, index).number_format = fmt
+
     # ------------------------------------------------------------------
     # Price-change anomalies
     # ------------------------------------------------------------------
@@ -673,12 +695,12 @@ class PrezziTab(ttk.Frame):
             )
             if not path:
                 return
-            export_df = anomalies.rename(columns=labels).copy()
+            export_df = self._price_changes_export_frame(anomalies, columns, labels)
             export_button.config(state="disabled", text="Exporting…")
 
             def worker():
                 try:
-                    export_df.to_excel(path, index=False, sheet_name="Price Changes")
+                    self._write_price_changes(path, export_df)
                     error = None
                 except Exception as exc:  # noqa: BLE001
                     error = exc

@@ -128,6 +128,10 @@ def apply_erp_master_format(ws) -> bool:
 
 
 # --------------------------------------------------------------------- Filato x Tinturia file
+# The ONE file every page writes its raw-yarn rows to (Ordine MED / ELVY / Kamal, Biglietti, Show Orders): a run clears it and
+# writes only its own rows, so a new order can never be written over an old one in a second file.
+FILATO_FILE_NAME = "Filato X Tinturia.xlsx"
+
 FILATO_HEADERS = (
     "Articolo", "Titolo", "Partita.GG", "عدد", "وزن", "Custom",
     "تكمله من خام", "عدد.", "تكمله من خام..", "عدد..",

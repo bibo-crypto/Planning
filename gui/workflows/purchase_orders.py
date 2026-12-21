@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from exporters.master_formats import FILATO_FILE_NAME
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -19,7 +20,7 @@ _PO_ROW_RAW_YARN = 2
 _PO_ROW_BAGNO = 3
 _PO_ROW_ERP_FILES = 4
 _PO_ROW_ACTION = 5
-_PO_ROW_PROGRESS = 6
+_PO_ROW_STATUS = 6
 
 
 class PurchaseOrderWorkflowMixin:
@@ -154,18 +155,15 @@ class PurchaseOrderWorkflowMixin:
         from gui.column_picker import columns_button
         columns_button(opt_frame, "ordine_elvy").grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 1))
 
-        # ── Progress + status ────────────────────────────────────────
-        prog_frame = ttk.Frame(parent, padding=(4, 2))
-        prog_frame.grid(row=_PO_ROW_PROGRESS, column=0, sticky="ew", padx=4, pady=1)
-        prog_frame.columnconfigure(0, weight=1)
+        # ── Status ──────────────────────────────────────────────────
+        status_frame = ttk.Frame(parent, padding=(4, 2))
+        status_frame.grid(row=_PO_ROW_STATUS, column=0, sticky="ew", padx=4, pady=1)
+        status_frame.columnconfigure(0, weight=1)
 
-        self._po_progress = ttk.Progressbar(prog_frame, mode="determinate", length=200)
-        self._po_progress.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-
-        self._po_lbl_status = ttk.Label(prog_frame, text="Ready", anchor="w")
+        self._po_lbl_status = ttk.Label(status_frame, text="", anchor="w")
         from gui.source_bar import attach_after
         attach_after(parent, self._source_bar(parent, "ordine_elvy"), sel_frame)
-        self._po_lbl_status.grid(row=1, column=0, sticky="ew")
+        self._po_lbl_status.grid(row=0, column=0, sticky="ew")
     def _on_po_select_pdf(self) -> None:
         path = filedialog.askopenfilename(
             title="Select a PDF file",
@@ -281,8 +279,6 @@ class PurchaseOrderWorkflowMixin:
                 logger.exception("Could not read the Overview machine schedule; CONSEGNA uses this order only")
 
         self._set_po_ui_enabled(False)
-        self._po_progress["value"] = 0
-        self._po_progress["maximum"] = len(pdf_list)
 
         thread = threading.Thread(
             target=self._run_po_conversion,
@@ -461,8 +457,6 @@ class PurchaseOrderWorkflowMixin:
                 logger.error(msg)
                 errors.append(msg)
 
-            self._advance_po_progress()
-
         # Final export for merged mode
         if not one_per_file and merged_rows:
             try:
@@ -509,7 +503,7 @@ class PurchaseOrderWorkflowMixin:
                 logger.error(msg)
                 errors.append(msg)
             elif last_export_path is not None:
-                filato_path = filato_export_dir / "Filato x Tinturia.xlsx"
+                filato_path = filato_export_dir / FILATO_FILE_NAME
                 try:
                     # From the matches themselves, not from the workbook's sheet: that sheet
                     # may have lost columns in the column picker, the ERP file never does.
@@ -551,10 +545,6 @@ class PurchaseOrderWorkflowMixin:
             self._set_po_status(f"Done — {total} file(s) converted successfully.")
     def _set_po_status(self, text: str) -> None:
         post_to_ui(self, self._po_lbl_status.config, {"text": text})
-    def _advance_po_progress(self) -> None:
-        def _inc() -> None:
-            self._po_progress["value"] += 1
-        post_to_ui(self, _inc)
     def _set_po_ui_enabled(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
 

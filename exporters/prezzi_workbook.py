@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Collection, Iterable, Sequence
 
-from utility.column_selection import pick_headers, pick_values, visible_positions
+from utility.column_selection import blank_empty_values, pick_headers, pick_values, visible_positions
 from utility.excel_io import safe_save_workbook
 
 # The column order the planner works with (same as the reference sheet).
@@ -50,7 +50,8 @@ def write_prezzi_workbook(
     headers = pick_headers(PREZZI_HEADERS, hidden_columns)
     ws.append(headers)
     for row in rows:
-        ws.append(pick_values(list(row), shown))
+        values = pick_values(list(row), shown)
+        ws.append(blank_empty_values(values, headers, hidden_columns))
     style_sheet(ws)
 
     navy, dark, red = "1F2A5C", "000000", "C00000"

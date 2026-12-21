@@ -562,19 +562,6 @@ class DataAnalysisTab(ttk.Frame):
         frame = report.to_frame()
         workbook = Workbook()
 
-        def excel_value(value):
-            try:
-                if pd.isna(value):
-                    return None
-            except (TypeError, ValueError):
-                pass
-            if hasattr(value, "item") and not isinstance(value, (str, bytes)):
-                try:
-                    return value.item()
-                except (TypeError, ValueError):
-                    pass
-            return value
-
         sheet = workbook.active
         sheet.title = "Findings"
         sheet.append(list(frame.columns))
@@ -588,29 +575,15 @@ class DataAnalysisTab(ttk.Frame):
                   "What it means": 70, "What to do": 50, "Evidence": 60, "Page": 14}
         for index, name in enumerate(frame.columns, start=1):
             sheet.column_dimensions[sheet.cell(row=1, column=index).column_letter].width = widths.get(name, 14)
-        insights = getattr(report, "insights", None)
-        if insights is not None:
-            for title, table, labels in (
-                ("Machines", insights.machines, ("Machine",)),
-                ("Months", insights.months, ("Month",)),
-                ("Customers", insights.customers, ("Customer",)),
-                ("Machines by month", getattr(insights, "machines_by_month", None), ("Month", "Machine")),
-                ("Customers by month", getattr(insights, "customers_by_month", None), ("Month", "Customer")),
-            ):
-                if table is None or table.empty:
-                    continue
-                extra = workbook.create_sheet(title)
-                extra.append(list(labels) + [str(c) for c in table.columns])
-                for name, row in table.iterrows():
-                    keys = list(name) if isinstance(name, tuple) else [name]
-                    extra.append([str(k) for k in keys] + [excel_value(value) for value in row.tolist()])
-                for column_index, column in enumerate(table.columns, start=len(labels) + 1):
-                    if column == "redye_share":
-                        number_format = "0.0%"
-                    elif column == "over_pct":
-                        number_format = '0.0"%"'
-                    else:
-                        continue
+        # The production tables are the ones the Production page shows: same columns, headers, order and rounding.
+        from calculate.analysis.production_export import production_sheets
+        for table in production_sheets(getattr(report, "insights", None)):
+            extra = workbook.create_sheet(table.title)
+            extra.append(list(table.headers))
+            for row in table.rows:
+                extra.append(list(row))
+            for column_index, number_format in enumerate(table.formats, start=1):
+                if number_format:
                     for row_index in range(2, extra.max_row + 1):
                         extra.cell(row_index, column_index).number_format = number_format
         stripe_fill = PatternFill("solid", fgColor="F1F5F9")

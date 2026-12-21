@@ -103,6 +103,12 @@ def _titolo_group(value: str) -> str:
     return f"exact/{normalised}"
 
 
+def machine_batch_key(row: OrdineKamalRow):
+    """Rows with the same key are dyed together in one machine batch (one colour); None = a row with no colour group."""
+    key = _machine_group_key(row)
+    return None if key is None else (key, row.batch_no)
+
+
 def _machine_group_key(row: OrdineKamalRow) -> tuple[str, str, str] | None:
     """
     Grouping key used to sum weight and pick a machine for GRUPPO MACCHINA.

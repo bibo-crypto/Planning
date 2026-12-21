@@ -376,8 +376,17 @@ class SituationRefreshMixin:
                 else:
                     pending.append(("resolve", category_key))
                 if expected_num is None:
-                    if current_num in (None, 0.0) or not listini_client:
+                    if current_num in (None, 0.0):
                         pending.append(("resolve", missing_key))
+                    elif not listini_client:
+                        # No Listini price is expected for this customer, but the 0.01 placeholder is wrong for everyone.
+                        pending.append(("resolve", missing_key))
+                        if abs(current_num - 0.01) < 1e-9:
+                            pending.append((
+                                "add", f"situazione-price-suspicious:{identity}", "Prezzo Ord. sospetto (0.01)",
+                                f"Articolo {article}, color code {code}: Prezzo Ord. è 0.01.", "Situazione Generale", "high",
+                                partita_col, ordine, riga,
+                            ))
                     else:
                         pending.append((
                             "add", missing_key, "Prezzo Listini mancante",

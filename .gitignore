@@ -35,6 +35,7 @@ backups/
 
 # User-selected/imported data files
 *.xlsx
+!tests/fixtures/*.xlsx
 *.xls
 *.pdf
 *.csv

@@ -32,6 +32,7 @@ from pipelines.ordine_kamal import (
     assign_bagno_prepostato,
     assign_ordine_kamal_machines,
     build_ordine_kamal_rows,
+    machine_batch_key,
     match_by_lotto,
     resolve_kamal_colours,
 )
@@ -123,7 +124,9 @@ class KamalExcelExporter:
         ws = wb.active
         ws.title = "Kamal Order"
         ws.sheet_view.rightToLeft = False
-        raw_columns = pick_columns(RAW_KAMAL_COLUMNS, self.hidden_columns.get("Kamal Order"))
+        raw_choice = self.hidden_columns.get("Kamal Order")
+        raw_empty = frozenset(getattr(raw_choice, "empty", ()))
+        raw_columns = pick_columns(RAW_KAMAL_COLUMNS, raw_choice)
         write_header(ws, raw_columns)
 
         kamal_rows = build_ordine_kamal_rows(
@@ -151,7 +154,7 @@ class KamalExcelExporter:
         # Use the same machine calculation for the workbook and ERP update.
         assign_ordine_kamal_machines(kamal_rows)
         if self.machine_totals is not None:
-            apply_order_consegna(kamal_rows, self.machine_totals)
+            apply_order_consegna(kamal_rows, self.machine_totals, group_key=machine_batch_key)
         assign_bagno_prepostato(kamal_rows, self.first_bagno)
 
         # Also set Abbina on the original parsed rows (first sheet).  An
@@ -190,8 +193,8 @@ class KamalExcelExporter:
         # Update its Abbina cells after the machine assignment so the parsed
         # Kamal Order sheet contains the same values used by Ordine Kamal.
         abbina_col = next(
-            (index + 1 for index, (_header, attr, _dtype) in enumerate(raw_columns)
-             if attr == "abbina"),
+            (index + 1 for index, (header, attr, _dtype) in enumerate(raw_columns)
+             if attr == "abbina" and header not in raw_empty),
             None,
         )
         if abbina_col is not None:
@@ -199,8 +202,8 @@ class KamalExcelExporter:
                 ws.cell(row=row_index, column=abbina_col).value = getattr(parsed_row, "abbina", "") or ""
 
         check_articolo_col = next(
-            (index + 1 for index, (_header, attr, _dtype) in enumerate(raw_columns)
-             if attr == "check_articolo"),
+            (index + 1 for index, (header, attr, _dtype) in enumerate(raw_columns)
+             if attr == "check_articolo" and header not in raw_empty),
             None,
         )
         if check_articolo_col is not None:
@@ -226,23 +229,25 @@ class KamalExcelExporter:
                 )
                 display_row.abbina = derived_row.abbina or ""
                 raw_display_rows.append(display_row)
-        write_data(ws, raw_columns, raw_display_rows)
+        write_data(ws, raw_columns, raw_display_rows, raw_empty)
         apply_column_widths(ws, raw_columns)
         freeze_and_filter(ws, raw_columns)
 
-        ordine_columns = pick_columns(ORDINE_KAMAL_COLUMNS, self.hidden_columns.get("Ordine Kamal"))
+        ordine_choice = self.hidden_columns.get("Ordine Kamal")
+        ordine_columns = pick_columns(ORDINE_KAMAL_COLUMNS, ordine_choice)
         write_header(ws2, ordine_columns)
-        write_data(ws2, ordine_columns, kamal_rows)
+        write_data(ws2, ordine_columns, kamal_rows, getattr(ordine_choice, "empty", ()))
         apply_column_widths(ws2, ordine_columns)
         freeze_and_filter(ws2, ordine_columns)
 
         self.raw_yarn_matches = list(raw_yarn_matches)
         if raw_yarn_matches:
-            filato_columns = pick_columns(FILATO_TINTURIA_COLUMNS, self.hidden_columns.get("Filato x Tinturia"))
+            filato_choice = self.hidden_columns.get("Filato x Tinturia")
+            filato_columns = pick_columns(FILATO_TINTURIA_COLUMNS, filato_choice)
             ws3 = wb.create_sheet("Filato x Tinturia")
             ws3.sheet_view.rightToLeft = False
             write_header(ws3, filato_columns)
-            write_data(ws3, filato_columns, raw_yarn_matches)
+            write_data(ws3, filato_columns, raw_yarn_matches, getattr(filato_choice, "empty", ()))
             apply_column_widths(ws3, filato_columns)
             freeze_and_filter(ws3, filato_columns)
 

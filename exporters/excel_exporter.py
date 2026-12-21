@@ -159,8 +159,10 @@ def write_data(
     ws: openpyxl.worksheet.worksheet.Worksheet,
     columns: list[tuple[str, str, str]],
     rows: Sequence[object],
+    empty_columns: Collection[str] | None = None,
 ) -> None:
-    """Write all data rows with appropriate formatting. Standalone so any exporter can reuse it."""
+    """Write all data rows with appropriate formatting, leaving selected empty columns blank."""
+    empty_columns = frozenset(empty_columns or ())
     description_col_idx = next(
         (i + 1 for i, (_, attr, _) in enumerate(columns) if attr == "article_description"),
         None,
@@ -179,8 +181,8 @@ def write_data(
     font_border_only = register_style(workbook, **base)       # a column type that matches none of the branches below
 
     for row_idx, order_row in enumerate(rows, start=2):
-        for col_idx, (_, attr, dtype) in enumerate(columns, start=1):
-            raw_value = getattr(order_row, attr, "")
+        for col_idx, (label, attr, dtype) in enumerate(columns, start=1):
+            raw_value = None if label in empty_columns else getattr(order_row, attr, "")
             cell = ws.cell(row=row_idx, column=col_idx)
 
             if dtype == "text":
@@ -265,8 +267,8 @@ class _LegacyMethodShims:
     def _write_header(self, ws, columns):
         write_header(ws, columns)
 
-    def _write_data(self, ws, columns, rows):
-        write_data(ws, columns, rows)
+    def _write_data(self, ws, columns, rows, empty_columns=None):
+        write_data(ws, columns, rows, empty_columns)
 
     def _apply_column_widths(self, ws, columns):
         apply_column_widths(ws, columns)
@@ -320,9 +322,10 @@ class ExcelExporter(_LegacyMethodShims):
         ws.title = "Purchase Orders"
         ws.sheet_view.rightToLeft = False
 
-        order_columns = pick_columns(COLUMNS, self.hidden_columns.get("Purchase Orders"))
+        order_choice = self.hidden_columns.get("Purchase Orders")
+        order_columns = pick_columns(COLUMNS, order_choice)
         self._write_header(ws, order_columns)
-        self._write_data(ws, order_columns, self.rows)
+        self._write_data(ws, order_columns, self.rows, getattr(order_choice, "empty", ()))
         self._apply_column_widths(ws, order_columns)
         self._freeze_and_filter(ws, order_columns)
 
@@ -339,20 +342,22 @@ class ExcelExporter(_LegacyMethodShims):
             logger.info("Raw yarn matched: %d batch(es) assigned", len(raw_yarn_matches))
         self.raw_yarn_matches = raw_yarn_matches
 
-        ordini_columns = pick_columns(ORDINI_ELVY_COLUMNS, self.hidden_columns.get("Ordini ELVY"))
+        ordini_choice = self.hidden_columns.get("Ordini ELVY")
+        ordini_columns = pick_columns(ORDINI_ELVY_COLUMNS, ordini_choice)
         ws2 = wb.create_sheet("Ordini ELVY")
         ws2.sheet_view.rightToLeft = False
         self._write_header(ws2, ordini_columns)
-        self._write_data(ws2, ordini_columns, ordini_rows)
+        self._write_data(ws2, ordini_columns, ordini_rows, getattr(ordini_choice, "empty", ()))
         self._apply_column_widths(ws2, ordini_columns)
         self._freeze_and_filter(ws2, ordini_columns)
 
         if raw_yarn_matches is not None:
-            filato_columns = pick_columns(FILATO_TINTURIA_COLUMNS, self.hidden_columns.get("Filato x Tinturia"))
+            filato_choice = self.hidden_columns.get("Filato x Tinturia")
+            filato_columns = pick_columns(FILATO_TINTURIA_COLUMNS, filato_choice)
             ws3 = wb.create_sheet("Filato x Tinturia")
             ws3.sheet_view.rightToLeft = False
             self._write_header(ws3, filato_columns)
-            self._write_data(ws3, filato_columns, raw_yarn_matches)
+            self._write_data(ws3, filato_columns, raw_yarn_matches, getattr(filato_choice, "empty", ()))
             self._apply_column_widths(ws3, filato_columns)
             self._freeze_and_filter(ws3, filato_columns)
 

@@ -51,12 +51,6 @@ def customer_headers(customer: str) -> list[str]:
     return COMMON_HEADERS + ["Delivery Date"] + EXTRA_HEADERS
 
 
-def ticket_columns(customer: str) -> list[str]:
-    """The labels (column names) a customer's Word ticket prints, in the picker's order."""
-    printed = set(TICKET_CELL_COLUMNS.values()) | set(TICKET_HEADER_COLUMNS.get(customer, ()))
-    return [label for label in customer_headers(customer) if label in printed]
-
-
 def ticket_hidden_labels(customer_code: str, hidden: Collection[str] = ()) -> frozenset[str]:
     """Labels a ticket must leave empty: the ones switched off, plus every ticket field
     whose column the customer's Excel sheet does not have (e.g. VMM22 for EL KAMAL)."""
@@ -76,7 +70,6 @@ def export_workbook(
     stem: str = "",
     customer: str = "",
     magazino_summary=None,
-    hide_kamal_quantities: bool = False,
     hidden_columns: Mapping[str, Collection[str]] | None = None,
 ) -> None:
     """Write the "Create (EXCEL+Biglietti)" workbook for one customer.
@@ -84,11 +77,11 @@ def export_workbook(
     Records are sorted numerically by Partita Col (empty ones last).  Writes the
     common columns plus the customer extras (Color Tube, VMM22, Prezzo, Densita),
     the optional filato (yarn) section, and styles the sheet.
-    hide_kamal_quantities (EL KAMAL only) leaves the Rocche and KG cells empty.
     The EL KAMAL sheet has no VMM22 column.
     hidden_columns ({sheet title: labels}) leaves out the columns the planner switched off
     in the column picker -- the customer's sheet is named after the customer, the raw-yarn
-    sheet "Filato x Tinturia".  Nothing hidden (the default) writes every column.
+    sheet "Filato x Tinturia".  Nothing hidden (the default) writes every column.  A column the planner kept EMPTY
+    (``hidden_columns[sheet].empty``) keeps its header and its cells are written blank.
     """
     customer = customer or ("ELVY" if records[0].customer_code == "3009" else "MED")
     hidden_columns = hidden_columns or {}
@@ -106,13 +99,14 @@ def export_workbook(
     ws = wb.active
     ws.title = customer
     headers = customer_headers(customer)
-    shown = visible_positions(headers, hidden_columns.get(customer))
-    ws.append(pick_headers(headers, hidden_columns.get(customer)))
+    choice = hidden_columns.get(customer)
+    shown = visible_positions(headers, choice)
+    shown_headers = pick_headers(headers, choice)
+    blank = set(getattr(choice, "empty", ()) or ())
+    ws.append(shown_headers)
     for r in records:
-        quantity = None if customer == "EL_KAMAL" and hide_kamal_quantities else r.quantity_cones
-        kg = None if customer == "EL_KAMAL" and hide_kamal_quantities else r.kg
         row = [r.dispo, r.article, r.title, r.formato, r.order_no, r.color_code, r.color_name,
-               quantity, kg, r.machine, r.colored_batch, r.delivery,
+               r.quantity_cones, r.kg, r.machine, r.colored_batch, r.delivery,
                r.commento, r.bagno, r.customer_name, r.raw_batch]
         if customer == "MED":
             polmon = _polmoni_segment(r.additional_raw)
@@ -121,7 +115,8 @@ def export_workbook(
             pass                                  # nothing beyond the common columns
         else:
             row += [r.delivery_date, r.color_tube, r.vmm22, r.prezzo, r.densita]
-        ws.append(pick_values(row, shown))
+        values = pick_values(row, shown)
+        ws.append([None if name in blank else value for name, value in zip(shown_headers, values)])
     if include_filato:
         fws = wb.create_sheet("Filato x Tinturia")
         filato_hidden = hidden_columns.get("Filato x Tinturia")

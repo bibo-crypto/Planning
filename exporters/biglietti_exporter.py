@@ -108,12 +108,11 @@ from exporters.biglietti.loaders import (  # noqa: F401
     load_order,
 )
 
-# Data Biglietti + WINCOINT (ملفا صفحة Biglietti) -> OrderRecord
+# Data Biglietti (ملف صفحة Biglietti) -> OrderRecord
 from exporters.biglietti.biglietti_source import (  # noqa: F401
     BigliettiInputError,
-    MissingPartitaError,
-    load_biglietti_order,
-    locate_columns,
+    load_biglietti_data,
+    locate_data_columns,
 )
 
 # إثراء السجلات (سعر، كثافة، ماكينة، VMM22) وبناء صفوف الفيلاتو
@@ -133,7 +132,6 @@ from exporters.biglietti.excel_writer import (  # noqa: F401
     customer_headers,
     export_filato_workbook,
     export_workbook,
-    ticket_columns,
     ticket_hidden_labels,
 )
 
@@ -163,6 +161,7 @@ from exporters.biglietti.shared_workbook import (  # noqa: F401
 )
 
 # كتابة بيليتو الوورد (جدول لكل لون) وسطر العنوان
+from exporters.biglietti.ticket_layout import ticket_columns  # noqa: F401
 from exporters.biglietti.word_writer import (  # noqa: F401
     _fill_ticket_table,
     _format_date,

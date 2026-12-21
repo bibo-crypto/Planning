@@ -64,6 +64,11 @@ class WeeklyMachinePlanTab(ttk.Frame):
             df = df[df["week_of_year"].astype(str) == str(selected)]
         return df.sort_values(["week_of_year", "machine_name", "cliente", "bagno"], na_position="last")
 
+    @staticmethod
+    def _machine_totals(df: pd.DataFrame) -> pd.DataFrame:
+        """The rows of the "Machine totals" table (shown on screen and exported): weight and batches per machine and customer."""
+        return df.groupby(["machine_name", "cliente"], dropna=False).agg(total_peso=("peso", "sum"), batches=("bagno", "count")).reset_index()
+
     def refresh(self):
         source = getattr(self.settimana_tab, "batch_weights", pd.DataFrame())
         weeks = [] if not isinstance(source, pd.DataFrame) or source.empty else sorted(str(x) for x in source["week_of_year"].dropna().unique())
@@ -78,7 +83,7 @@ class WeeklyMachinePlanTab(ttk.Frame):
             return
         for row in df.itertuples(index=False):
             self.tree.insert("", "end", values=(getattr(row, "week_of_year", ""), getattr(row, "machine_name", ""), getattr(row, "cliente", ""), getattr(row, "bagno", ""), round(float(getattr(row, "peso", 0) or 0), 2), "Planned"))
-        summary = df.groupby(["machine_name", "cliente"], dropna=False).agg(total_peso=("peso", "sum"), batches=("bagno", "count")).reset_index()
+        summary = self._machine_totals(df)
         for row in summary.itertuples(index=False):
             self.summary_tree.insert("", "end", values=(row.machine_name, row.cliente, round(float(row.total_peso or 0), 2), int(row.batches)))
         self.status_var.set(f"{len(df)} planned batch(es)")
@@ -102,6 +107,14 @@ class WeeklyMachinePlanTab(ttk.Frame):
             cell.font = cell.font.copy(bold=True)
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = ws.dimensions
+        # The "Machine totals" table shown above the plan: same columns, same rows, Total Peso rounded to 2 decimals as shown.
+        totals = wb.create_sheet("Machine totals")
+        totals.append(["Machine", "Cliente", "Total Peso", "Batches"])
+        for row in self._machine_totals(df).itertuples(index=False):
+            totals.append([row.machine_name, row.cliente, round(float(row.total_peso or 0), 2), int(row.batches)])
+        for cell in totals[1]:
+            cell.font = cell.font.copy(bold=True)
+        totals.freeze_panes = "A2"
         safe_save_workbook(wb, Path(path))
         wb.close()
         messagebox.showinfo("Machine Plan", f"Weekly machine plan exported to:\n{path}", parent=self)

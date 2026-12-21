@@ -22,6 +22,7 @@ from .biglietti_exports import (
     load_vmm22_ratio_from_magazino,
 )
 from utility.articoli_cache import load_articoli_cache, save_articoli_cache
+from utility import column_selection
 from utility.column_selection import load_hidden
 from utility.densita_cache import load_densita_cache, save_densita_cache
 from utility.magazino_cache import load_magazino_cache
@@ -80,7 +81,12 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         self._source_bar_factory = source_bar_factory
         self.data_path: Path | None = None
         self.dispo_path: Path | None = None
-        self.template_path: Path | None = None
+        # One Biglietti (Word) template PER customer, chosen in that customer's own "Biglietto…" window and not shared with
+        # the other pages; ``_default_template`` (the Master Data import / the older single template) is only what a
+        # customer without a template of its own falls back to.
+        self.template_paths: dict[str, Path | None] = {"elvy": None, "med": None, "el_kamal": None}
+        self._default_template: Path | None = None
+        self._template_labels: dict[str, ttk.Label] = {}
         self.elvy_output_dir: Path | None = None
         self.med_output_dir: Path | None = None
         self.el_kamal_output_dir: Path | None = None
@@ -89,10 +95,6 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         self.articoli_path: Path | None = None
         self.densita_path: Path | None = None
         self.filato_enabled = tk.BooleanVar(value=False)
-        # Kamal's Excel + Biglietti output hides the internal Rocche/KG
-        # quantities by default; the user's last choice is persisted.
-        self.kamal_hide_quantities = tk.BooleanVar(value=True)
-        self._kamal_hide_quantities_snapshot = True
         self.email_templates: dict[str, EmailTemplate] = {
             "elvy": EmailTemplate(), "med": EmailTemplate(), "el_kamal": EmailTemplate(),
         }
@@ -119,7 +121,8 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         # This page is taller than the available client area on smaller
         # screens. Keep the page itself scrollable so the lower controls are
         # reachable without forcing the whole application to a fixed size.
-        self._canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0)
+        theme_bg = ttk.Style(self).lookup("TFrame", "background") or self.cget("background")
+        self._canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, bg=theme_bg)
         self._scrollbar = ttk.Scrollbar(self, orient="vertical", command=self._canvas.yview)
         self._canvas.configure(yscrollcommand=self._scrollbar.set)
         self._canvas.pack(side="left", fill="both", expand=True)
@@ -128,7 +131,6 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         self._canvas_window = self._canvas.create_window((0, 0), window=content, anchor="nw")
         content.bind("<Configure>", lambda _event: self._canvas.configure(scrollregion=self._canvas.bbox("all")))
         self._canvas.bind("<Configure>", lambda event: self._canvas.itemconfigure(self._canvas_window, width=event.width))
-        self._canvas.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
         content.columnconfigure(0, weight=1)
         # The Shared Create Excel controls live in the application's own
         # top-level "Shared Orders" tab. This customer page contains exactly
@@ -136,7 +138,7 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         page_book = ttk.Notebook(content)
         page_book.pack(side="top", anchor="nw", fill="both", expand=True)
         self._client_page_book = page_book
-        self._source_labels = {key: [] for key in ("data", "dispo", "template", "articoli", "densita")}
+        self._source_labels = {key: [] for key in ("data", "dispo", "articoli", "densita")}
         for kind, label in (("ELVY", "ELVY"), ("MED", "MED"), ("EL_KAMAL", "EL KAMAL")):
             page = ttk.Frame(page_book, padding=(6, 4))
             page_book.add(page, text=label)
@@ -148,13 +150,6 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         style.configure("Section.TLabelframe", padding=10)
         style.configure("Section.TLabelframe.Label", font=("Segoe UI", 10, "bold"), foreground="#16324F")
         style.configure("Hint.TLabel", font=("Segoe UI", 8), foreground="#64748B")
-
-
-    def _on_mousewheel(self, event):
-        widget = self.winfo_containing(event.x_root, event.y_root)
-        if self.winfo_exists() and widget is not None and str(widget).startswith(str(self._w)):
-            self._canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-
     def _build_client_page(self, page, kind: str, label: str) -> None:
         """Build one of the three customer pages.
 
@@ -166,22 +161,15 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         page.columnconfigure(0, weight=1)
         input_box = ttk.LabelFrame(page, text=" 1. Main input files (required) ", style="Section.TLabelframe")
         input_box.pack(fill="x", pady=(0, 10)); input_box.columnconfigure(1, weight=1)
-        # The two input files: Data Biglietti (the Dispo export) and WINCOINT (customer + order comment).
-        # Both are shared sources: a file uploaded here is known to every page that has the same button.
+        # The one input file: Data Biglietti (the Dispo export: its Note column is the order comment, the customer comes
+        # from the Articolo -> Cliente table of Master Data).  It is a shared source: a file uploaded here is known to
+        # every page that has the same button.
         if self._source_bar_factory is not None:
             self._source_bar_factory(input_box, "biglietti_inputs").grid(row=0, column=0, columnspan=2, sticky="w", pady=4)
         else:
             ttk.Button(input_box, text="📂 Data Biglietti", command=lambda: self._pick_input("data_biglietti"), width=24).grid(row=0, column=0, sticky="w", pady=4)
-            ttk.Button(input_box, text="📂 Wincoint", command=lambda: self._pick_input("wincoint"), width=24).grid(row=1, column=0, sticky="w", pady=4)
 
-        template_box = ttk.LabelFrame(page, text=" 2. Ticket template ", style="Section.TLabelframe")
-        template_box.pack(fill="x", pady=(0, 10)); template_box.columnconfigure(1, weight=1)
-        ttk.Button(template_box, text="📄 Select Forma Biglietti", command=self._pick_template, width=24).grid(row=0, column=0, sticky="w", pady=4)
-        template_label = ttk.Label(template_box, text="Searching for Biglietti.docx...", foreground="grey", anchor="w")
-        template_label.grid(row=0, column=1, sticky="ew", padx=(10, 0), pady=4)
-        self._source_labels["template"].append(template_label)
-
-        opt_box = ttk.LabelFrame(page, text=f" 3. {label} data files ", style="Section.TLabelframe")
+        opt_box = ttk.LabelFrame(page, text=f" 2. {label} data files ", style="Section.TLabelframe")
         opt_box.pack(fill="x", pady=(0, 10)); opt_box.columnconfigure(1, weight=1)
         # Articles and Density are uploaded where the selected customer uses
         # them. The saved path is still shared globally with all customers.
@@ -201,24 +189,14 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
             densita_label.grid(row=1, column=1, sticky="ew", padx=(10, 0), pady=4)
             self._source_labels["densita"].append(densita_label)
 
-        export_box = ttk.LabelFrame(page, text=" 4. Client output folders and email actions ", style="Section.TLabelframe")
+        export_box = ttk.LabelFrame(page, text=" 3. Client output folders and email actions ", style="Section.TLabelframe")
         export_box.pack(fill="x", pady=(0, 10)); export_box.columnconfigure(1, weight=1)
         ttk.Label(export_box, text="Selected folder", style="Hint.TLabel").grid(row=0, column=1, sticky="w", padx=(10, 0))
         output_kind = {"ELVY": "elvy", "MED": "med", "EL_KAMAL": "el_kamal"}[kind]
         self._build_folder_row(export_box, 1, output_kind, f"📁 {label} Output Folder", show_email_buttons=True)
         self._build_folder_row(export_box, 2, "filato", "📁 Filato x Tinturia Folder", with_checkbox=True)
 
-        if kind == "EL_KAMAL":
-            kamal_box = ttk.LabelFrame(page, text=" Kamal Excel + Biglietti ", style="Section.TLabelframe")
-            kamal_box.pack(fill="x", pady=(0, 10))
-            ttk.Checkbutton(
-                kamal_box,
-                text="Hide Rocche, KG and VMM22 in Kamal Excel + Biglietti (default)",
-                variable=self.kamal_hide_quantities,
-                command=lambda: self._save_prefs(kamal_hide_quantities=self.kamal_hide_quantities.get()),
-            ).pack(anchor="w")
-
-        action_box = ttk.LabelFrame(page, text=" 5. Convert ", style="Section.TLabelframe")
+        action_box = ttk.LabelFrame(page, text=" 4. Convert ", style="Section.TLabelframe")
         action_box.pack(fill="x", pady=(8, 4))
         button_row = ttk.Frame(action_box)
         button_row.pack(anchor="w", pady=(0, 8))
@@ -229,9 +207,15 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         )
         convert_button.pack(side="left")
         self._convert_buttons.append(convert_button)
-        # Which columns the Excel sheets and the Word ticket of this customer contain.
-        from gui.column_picker import columns_button
-        columns_button(button_row, f"biglietti_{kind.lower()}", width=16).pack(side="left", padx=(8, 0))
+        # What this customer's Excel contains and what its Biglietto prints (its own template, layout and columns).
+        from gui.biglietto_settings import biglietto_button
+        customer_key = kind.lower()
+        biglietto_button(button_row, customer_key, lambda key=customer_key: self.template_for(key),
+                         self._on_template_chosen, width=16).pack(side="left", padx=(8, 0))
+        template_label = ttk.Label(action_box, text="", style="Hint.TLabel", anchor="w")
+        template_label.pack(fill="x", pady=(0, 4))
+        self._template_labels[customer_key] = template_label
+        self._show_template_label(customer_key)
         if kind == "EL_KAMAL":
             note = "Kamal uses its own output workbook and Biglietti files."
         elif kind == "ELVY":
@@ -489,20 +473,17 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
                 setattr(self, attr, Path(p))
                 self._set_mirrored_label("data" if key == "biglietti_data_path" else "dispo", p)
         template_value = self._prefs.get("biglietti_template_path", "")
-        template_candidates = [
+        default_candidates = [
             Path(str(template_value)) if template_value else None,
             Path.home() / "OneDrive" / "Desktop" / "Biglietti.docx",
             Path.home() / "Desktop" / "Biglietti.docx",
             Path(__file__).resolve().parent / "Biglietti.docx",
         ]
-        self.template_path = next(
-            (candidate for candidate in template_candidates if candidate and candidate.is_file()),
-            None,
-        )
-        if self.template_path:
-            self._set_mirrored_label("template", str(self.template_path))
-        else:
-            self._set_mirrored_label("template", "Not selected — choose Biglietti.docx", "grey")
+        self._default_template = next((c for c in default_candidates if c and c.is_file()), None)
+        for kind in ("elvy", "med", "el_kamal"):
+            own = self._prefs.get(f"biglietti_template_{kind}", "")
+            self.template_paths[kind] = Path(str(own)) if own and Path(str(own)).is_file() else None
+            self._show_template_label(kind)
         for kind in ("elvy", "med", "el_kamal", "filato"):
             p = self._prefs.get(f"biglietti_{kind}_output_dir")
             if p and Path(p).is_dir():
@@ -514,7 +495,7 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
             self._refresh_show_orders_page()
         saved_templates = self._prefs.get("biglietti_email_templates", {})
         self._sender_email = str(self._prefs.get("sender_email", "") or "")
-        self.kamal_hide_quantities.set(bool(self._prefs.get("kamal_hide_quantities", True)))
+        self._migrate_kamal_quantities_choice()
         for kind in ("elvy", "med", "el_kamal"):
             self.email_templates[kind] = EmailTemplate.from_dict(saved_templates.get(kind))
         try:
@@ -552,17 +533,15 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         return filedialog.askopenfilename(title=title, filetypes=filetypes or [("Excel files", "*.xlsx;*.xlsm"), ("All files", "*.*")])
 
     def _pick_input(self, key: str) -> None:
-        """Fallback (no shared source bar): choose Data Biglietti / Wincoint and remember it in the shared path store."""
+        """Fallback (no shared source bar): choose Data Biglietti and remember it in the shared path store."""
         p = self._pick_file(f"Select {source_hub.long_name(key)}")
         if p:
             source_hub.mirror_path(key, p)
 
-    def _input_files(self) -> tuple[Path | None, Path | None]:
-        """(Data Biglietti, Wincoint) as saved by whichever page uploaded them; None when missing on disk."""
-        def existing(key: str) -> Path | None:
-            value = source_hub.stored_path(key)
-            return Path(value) if value and Path(value).is_file() else None
-        return existing("data_biglietti"), existing("wincoint")
+    def _input_file(self) -> Path | None:
+        """Data Biglietti as saved by whichever page uploaded it; None when missing on disk."""
+        value = source_hub.stored_path("data_biglietti")
+        return Path(value) if value and Path(value).is_file() else None
 
     def _pick_data(self):
         p = self._pick_file("Select Order Data File")
@@ -579,22 +558,51 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
             save_source("dispo_bagno", self.dispo_path)
             self._save_prefs(biglietti_dispo_path=p)
 
-    def set_template_path(self, path: str | Path) -> None:
-        """Set and persist the Word ticket template selected by another page."""
+    def set_template_path(self, path: str | Path, kind: str | None = None) -> None:
+        """Set and persist a Word ticket template: that customer's own (``kind``), or -- from the Master Data import -- the
+        default used by the customers that have not chosen one."""
         candidate = Path(path)
         if not candidate.is_file():
             return
-        self.template_path = candidate
-        self._set_mirrored_label("template", str(candidate))
-        self._save_prefs(biglietti_template_path=str(candidate))
+        if kind is None:
+            self._default_template = candidate
+            self._save_prefs(biglietti_template_path=str(candidate))
+            kinds = list(self.template_paths)
+        else:
+            self.template_paths[kind] = candidate
+            self._save_prefs(**{f"biglietti_template_{kind}": str(candidate)})
+            kinds = [kind]
+        for key in kinds:
+            self._show_template_label(key)
 
-    def _pick_template(self):
-        path = filedialog.askopenfilename(
-            title="Select Forma Biglietti (Word template)",
-            filetypes=[("Word document", "*.docx"), ("All files", "*.*")],
-        )
-        if path:
-            self.set_template_path(path)
+    def template_for(self, kind: str) -> Path | None:
+        """The Biglietti template of one customer: its own, else the default; None when neither exists."""
+        for candidate in (self.template_paths.get(kind), self._default_template):
+            if candidate and Path(candidate).is_file():
+                return Path(candidate)
+        return None
+
+    def _on_template_chosen(self, kind: str, path: Path) -> None:
+        self.set_template_path(path, kind)
+
+    def _show_template_label(self, kind: str) -> None:
+        label = self._template_labels.get(kind)
+        if label is None:
+            return
+        template = self.template_for(kind)
+        try:
+            label.config(text=f"Biglietto template: {template}" if template else
+                         "Biglietto template: not selected — open “Biglietto…” and choose Forma Biglietti")
+        except tk.TclError:
+            pass
+
+    def _migrate_kamal_quantities_choice(self) -> None:
+        """The old "hide Rocche, KG and VMM22" checkbox is gone.  Its default (hidden) is now the EL KAMAL default of the
+        Excel columns; someone who had switched it off keeps showing them."""
+        if self._prefs.get("kamal_hide_quantities") is False and not column_selection.has_saved_choice("biglietti_el_kamal"):
+            column_selection.save_hidden("biglietti_el_kamal", {}, {}, {})
+        if "kamal_hide_quantities" in self._prefs:
+            self._save_prefs(kamal_hide_quantities=None)
 
     def _pick_output_dir(self, kind: str):
         p = filedialog.askdirectory(title=f"Select Output Folder ({kind.upper()})")
@@ -685,21 +693,21 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         kind, title = customer.lower(), customer.replace("_", " ")
         if kind in SHARED_ORDER_KINDS and not self._ensure_show_orders_file(title):
             return
-        data_biglietti, wincoint = self._input_files()
+        data_biglietti = self._input_file()
         if data_biglietti is None:
             return messagebox.showwarning("Missing Input", "Please upload the Data Biglietti file first.")
-        if wincoint is None:
-            return messagebox.showwarning("Missing Input", "Please upload the Wincoint file first.")
-        if not self.template_path or not self.template_path.is_file():
-            return messagebox.showwarning("Missing Input", "Please select the Forma Biglietti (Biglietti.docx) template first.")
+        template = self.template_for(kind)
+        if template is None:
+            return messagebox.showwarning("Missing Input", f"Please select the Forma Biglietti (Word template) of {title}: "
+                                                           "open “Biglietto…” on this page.")
         try:
-            customer_records(kind, data_biglietti, None, wincoint)
+            customer_records(kind, data_biglietti, None, data_biglietti_only=True)
         except BigliettiInputError as exc:
             return messagebox.showwarning("Check the input files", str(exc))
         except ValueError as exc:
             return messagebox.showwarning(f"No {title} Rows", str(exc))
         except Exception as exc:  # noqa: BLE001
-            return messagebox.showerror("Read Error", f"Could not read Data Biglietti / Wincoint:\n{exc}")
+            return messagebox.showerror("Read Error", f"Could not read Data Biglietti:\n{exc}")
         if not self._ensure_folder(kind):
             return
         filato_dir = None
@@ -709,10 +717,9 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
             filato_dir = self.filato_output_dir
         # Snapshot the Tk state before entering the worker thread.
         request = ConversionRequest(
-            kind=kind, data_path=data_biglietti, dispo_path=None, wincoint_path=wincoint, template=self.template_path,
+            kind=kind, data_path=data_biglietti, dispo_path=None, data_biglietti_only=True, template=template,
             output_dir=Path(getattr(self, f"{kind}_output_dir")), filato_dir=filato_dir,
             shared_excel=self.shared_excel_path if kind in SHARED_ORDER_KINDS else None,
-            hide_kamal_quantities=self.kamal_hide_quantities.get(),
             hidden_columns=load_hidden(f"biglietti_{kind}"),
         )
         self._set_convert_buttons_state("disabled")

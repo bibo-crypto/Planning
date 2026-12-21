@@ -37,6 +37,7 @@ from utility.excel_io import safe_save_workbook
 import tkinter as tk
 import threading
 from tkinter import filedialog, messagebox, ttk
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -144,25 +145,53 @@ def treeview_to_dataframe(tree: ttk.Treeview) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=headers)
 
 
+_STRICT_NUMBER = re.compile(r"^-?(?:(?:0|[1-9]\d*)|[1-9]\d{0,2}(?:,\d{3})+)(?:\.(\d+))?$|^-?(?:0|[1-9]\d*),(\d{1,2}|\d{4,})$")
+
+
+def _strict_number(token) -> tuple[float | int, int, bool] | None:
+    """(value, decimals shown, thousands separator shown) when *token* is a number written the way the program shows numbers.
+
+    Only unambiguous forms count: 12, 7.5, 1.250 (a dot is a decimal point: 1.25 shown with 3 decimals), 1,234 / 1,234.5
+    (a comma before exactly three digits is a thousands separator) and 3,5 (a decimal comma).  Anything else -- 0070, 1.2.3, M/C 3,
+    a code with leading zeros -- is NOT a number: it stays text, so Excel shows exactly what the program showed."""
+    text = str(token).strip()
+    match = _STRICT_NUMBER.match(text)
+    if not match:
+        return None
+    thousands = "," in text and match.group(2) is None
+    if match.group(2) is not None:                       # decimal comma: 3,5
+        return float(text.replace(",", ".")), len(match.group(2)), False
+    decimals = len(match.group(1) or "")
+    value = float(text.replace(",", ""))
+    return (int(value) if decimals == 0 and value == int(value) else value), decimals, thousands
+
+
+def _number_format_for(values) -> str:
+    """The Excel number format that shows a numeric column like the program does: same decimals, a thousands separator
+    only where the program wrote one."""
+    parsed = [_strict_number(v) for v in values if str(v).strip()]
+    decimals = max((p[1] for p in parsed if p), default=0)
+    thousands = any(p[2] for p in parsed if p)
+    return ("#,##0" if thousands else "0") + (("." + "0" * decimals) if decimals else "")
+
+
 def _infer_column_type_from_values(values) -> str:
     """Classify a column purely from its own data, not its header text:
     all-numeric -> "number", all-date-parseable -> "date", a mix of
     digits and letters/symbols -> "general" (Excel decides per cell,
     which is friendlier than forcing text on something like a Bagno code
-    that is mostly digits with the odd letter), anything else -> "text"."""
+    that is mostly digits with the odd letter), anything else -> "text".
+
+    "number" needs every value to be a number the program shows unambiguously (see _strict_number): a column of codes
+    such as 0070 or 1.250 stays text instead of becoming 70 or 1250."""
     non_blank = [str(v).strip() for v in values if str(v).strip()]
     if not non_blank:
         return "text"
 
-    def _is_number(token: str) -> bool:
-        try:
-            float(token.replace(",", "."))
-            return True
-        except ValueError:
-            return False
-
-    if all(_is_number(v) for v in non_blank):
+    if all(_strict_number(v) is not None for v in non_blank):
         return "number"
+    if all(re.fullmatch(r"-?[\d.,]+", v) for v in non_blank):
+        return "text"                                         # numeric-looking but not a clean number: never guessed
     import warnings
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
@@ -207,11 +236,12 @@ def export_dataframe_typed(df: pd.DataFrame, default_filename: str, parent: tk.W
                     parsed = pd.to_datetime(value, errors="coerce")
                     values.append(str(value) if pd.isna(parsed) else parsed.strftime("%d/%m/%Y"))
                 elif kind == "number":
-                    parsed = parse_number(value)
-                    values.append(parsed if parsed is not None else str(value))
+                    parsed = _strict_number(value)
+                    values.append(parsed[0] if parsed is not None else str(value))
                 else:
                     values.append(str(value))
             ws.append(values)
+        number_formats = {col: _number_format_for(df[col].tolist()) for col, kind in zip(df.columns, column_types) if kind == "number"}
         for index, (col, kind) in enumerate(zip(df.columns, column_types), start=1):
             letter = get_column_letter(index)
             header_cell = ws.cell(row=1, column=index)
@@ -225,7 +255,7 @@ def export_dataframe_typed(df: pd.DataFrame, default_filename: str, parent: tk.W
                     cell.number_format = "@"
             elif kind == "number":
                 for cell in ws[letter][1:]:
-                    cell.number_format = "#,##0"
+                    cell.number_format = number_formats[col]
             elif kind == "general":
                 for cell in ws[letter][1:]:
                     cell.number_format = "General"
@@ -1214,9 +1244,10 @@ class OverviewTab(ttk.Frame):
                     lambda column: column.str.casefold().str.contains(term, regex=False)
                 ).any(axis=1)
                 visible_df = machine_df.loc[mask]
+            # The dates are written the way the table shows them (DD/MM/YYYY), not as raw timestamps.
             export_dataframe_fast(
-                visible_df.rename(columns=labels), f"machine_{machine}_dyeing_schedule.xlsx", window,
-                sheet_title=f"M{machine}",
+                _format_display_dates(visible_df, ["dye_date", "delivery_target"]).rename(columns=labels),
+                f"machine_{machine}_dyeing_schedule.xlsx", window, sheet_title=f"M{machine}",
             )
 
         buttons = ttk.Frame(window, padding=10)

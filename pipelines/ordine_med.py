@@ -34,7 +34,7 @@ from exporters.biglietti_exporter import (
     _clean, _get, _key, _number, _prezzo_match_for, _read_sheet_rows,
 )  # noqa: F401 -- shared normalization helpers
 from calculate.constants import ABBINA_MACHINE_CODES
-from utility.column_selection import pick_headers, pick_values, visible_positions
+from utility.column_selection import blank_empty_values, pick_headers, pick_values, visible_positions
 from utility.master_data import raw_articolo_for
 
 
@@ -333,18 +333,45 @@ def compute_data_riconsegna(records: list[OrdineMedRow]) -> None:
 # whatever the machine's *current* Copertura coverage already is.
 # ---------------------------------------------------------------------------
 
+def _has_abbin(value: Any) -> bool:
+    if value in (None, ""):
+        return False
+    try:
+        return float(value) != 0
+    except (TypeError, ValueError):
+        return bool(_clean(value))
+
+
+def _colour_batch_keys(records: list[OrdineMedRow]) -> list[tuple]:
+    """One key per row: ABBIN=0 is a colour of its own, consecutive rows with the same non-zero ABBIN are dyed together
+    (the same grouping assign_bagno_prepostato uses for the bath numbers)."""
+    keys: list[tuple] = []
+    index = run = 0
+    while index < len(records):
+        abbin = records[index].abbin
+        end = index + 1
+        if _has_abbin(abbin):
+            while end < len(records) and records[end].abbin == abbin:
+                end += 1
+        keys.extend([("med", run)] * (end - index))
+        run += 1
+        index = end
+    return keys
+
+
 def assign_consegna(records: list[OrdineMedRow], machine_totals: dict[int, int]) -> None:
     """machine_totals: {machine_number (3-12): colors_already_queued}, from
     situazione_logic.compute_machine_totals(situation_df, copertura_df) --
-    the same baseline the Copertura window itself shows. Schedule delivery
-    fourteen days after machine coverage, unless the order already has a later
-    requested date. Rows without a machine/date default to fourteen days from today."""
+    the same baseline the Copertura window itself shows.  The rule of calculate.consegna runs machine by machine:
+    up to 24 colours of this order on a machine are delivered 14 days after the machine's Copertura, more than that
+    after the days the dyeing takes (two colours a day, Fridays off); rows dyed together count as one colour.
+    A requested date later than ours is kept; an earlier or empty one is replaced.  Rows without a machine are
+    delivered fourteen days from today."""
     from calculate.consegna import ConsegnaPlanner
 
     planner = ConsegnaPlanner(machine_totals)   # the one rule shared with ELVY and Kamal
-    for r in records:
-        delivery_date = planner.base_date(r.gruppo_macchina)
-
+    dates = planner.plan(list(zip((r.gruppo_macchina for r in records), _colour_batch_keys(records))))
+    for r, delivery_date in zip(records, dates):
         requested = _to_date_value(r.consegna_input)
         if isinstance(requested, datetime):
             delivery_date = max(delivery_date, requested.date())
@@ -1001,7 +1028,7 @@ def export_ordine_med_workbook(
     "Dati sistema (B-N)", and "Filato X Tinturia" where every row whose
     Disponibilita' is NO is shown in red.
 
-    hidden_columns ({sheet title: labels}) leaves out the columns switched off in the
+    hidden_columns ({sheet title: labels}) controls removed and empty columns from the
     column picker; nothing hidden (the default) writes every column.
     """
     from openpyxl import Workbook
@@ -1016,17 +1043,20 @@ def export_ordine_med_workbook(
     ws.title = "Ordine da creare"
     creare_hidden = hidden_columns.get("Ordine da creare")
     creare_shown = visible_positions(ORDINE_DA_CREARE_HEADERS, creare_hidden)
-    ws.append(pick_headers(ORDINE_DA_CREARE_HEADERS, creare_hidden))
+    creare_headers = pick_headers(ORDINE_DA_CREARE_HEADERS, creare_hidden)
+    ws.append(creare_headers)
     for r in records:
-        ws.append(pick_values(_ordine_da_creare_row(r), creare_shown))
+        values = pick_values(_ordine_da_creare_row(r), creare_shown)
+        ws.append(blank_empty_values(values, creare_headers, creare_hidden))
     style_sheet(ws, date_columns=("CONSEGNA", "DATA RICONSEGNA"))
     _style_ordine_da_creare_extras(ws)
 
     ws2 = wb.create_sheet("Dati sistema (B-N)")
-    system_headers = pick_headers(SYSTEM_IMPORT_HEADERS, hidden_columns.get("Dati sistema (B-N)"))
+    system_choice = hidden_columns.get("Dati sistema (B-N)")
+    system_headers = pick_headers(SYSTEM_IMPORT_HEADERS, system_choice)
     ws2.append(system_headers)
     for r in records:
-        ws2.append(system_row(r, system_headers))
+        ws2.append(blank_empty_values(system_row(r, system_headers), system_headers, system_choice))
     style_sheet(ws2, date_columns=("CONSEGNA", "DATA RICONSEGNA"))
     _apply_system_formats(ws2)
 
@@ -1036,14 +1066,15 @@ def export_ordine_med_workbook(
     filato_headers = pick_headers(FILATO_AVAILABILITY_HEADERS, filato_hidden)
     ws3.append(filato_headers)
     for a in availability:
-        ws3.append(pick_values(
+        values = pick_values(
             [
                 a.articolo, a.titolo, a.pt_grg, a.rocche, a.kg, a.mag_rocche, a.manca, a.disponibilita,
                 "تحضير خام", a.completamento_pt_1, a.completamento_rocche_1,
                 a.completamento_pt_2, a.completamento_rocche_2,
             ],
             filato_shown,
-        ))
+        )
+        ws3.append(blank_empty_values(values, filato_headers, filato_hidden))
     style_sheet(ws3)
     # Highlight shortages (Disponibilita' = NO) in red.
     if ws3.max_row > 1:

@@ -78,6 +78,28 @@ COLUMN_SPEC = [
     ("days_in_qc", "Days in Q.C", "number"),
     ("ritardo_consegna", "Ritardo (gg)", "number"),
 ]
+ON_TIME_FORMATS = {"On-Time %": '0.0"%"', "Avg Delay (days, when late)": "0.0"}
+
+
+def on_time_export_frame(summary, columns, labels):
+    """The On-Time Delivery table as its window shows it: the same columns in the same order, the percentage and the delay
+    rounded to 1 decimal (they stay numbers; ``write_on_time_export`` gives them the window's number format)."""
+    frame = summary.reindex(columns=list(columns)).copy()
+    for column in ("on_time_pct", "avg_delay_days"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce").round(1)
+    return frame.rename(columns=labels)
+
+
+def write_on_time_export(path, frame):
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        frame.to_excel(writer, index=False, sheet_name="On-Time Delivery")
+        sheet = writer.sheets["On-Time Delivery"]
+        for index, name in enumerate(frame.columns, start=1):
+            if name in ON_TIME_FORMATS:
+                for row in range(2, sheet.max_row + 1):
+                    sheet.cell(row, index).number_format = ON_TIME_FORMATS[name]
+
+
 COLUMN_LABELS = {key: header for key, header, _ in COLUMN_SPEC}
 COLUMN_TYPES = {key: ctype for key, _, ctype in COLUMN_SPEC}
 
@@ -582,7 +604,7 @@ class SituazioneTab(SituationSourcesMixin, SituationRefreshMixin, ttk.Frame):
             if not path:
                 return
             try:
-                summary.rename(columns=labels).to_excel(path, index=False, sheet_name="On-Time Delivery")
+                write_on_time_export(path, on_time_export_frame(summary, columns, labels))
                 messagebox.showinfo("On-Time Delivery", f"Export completed:\n{path}", parent=window)
             except Exception as exc:  # noqa: BLE001
                 messagebox.showerror("On-Time Delivery", str(exc), parent=window)
@@ -1004,33 +1026,40 @@ class SituazioneTab(SituationSourcesMixin, SituationRefreshMixin, ttk.Frame):
     @staticmethod
     def _to_number(text):
         """Parse a stored value into a real number. Handles European comma
-        decimals (e.g. '128,00') as well as plain '128'. Returns None for
-        blank/unparseable values so the cell stays genuinely empty."""
+        decimals (e.g. '128,00') as well as plain '128'. Returns None for a
+        blank value so the cell stays genuinely empty; a value that is not a
+        number (a Partita like '1251B.3') is kept as the text the table shows,
+        never dropped."""
         if text is None:
             return None
         s = str(text).strip()
         if not s or s.lower() == "nan":
             return None
+        original = s
         s = s.replace(".", "").replace(",", ".") if ("," in s and s.count(",") == 1) else s
         try:
             value = float(s)
         except ValueError:
-            return None
+            return original
         return int(value) if value.is_integer() else value
+
+    _DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%d/%m/%Y", "%d/%m/%Y %H:%M:%S")
 
     @staticmethod
     def _to_date(text):
-        """Parse a stored 'YYYY-MM-DD' string into a real date. Returns None
-        for blank/unparseable values."""
+        """Parse a stored date ('YYYY-MM-DD', with a time, or 'DD/MM/YYYY') into a real date. Returns None for a blank
+        value; a value that is not a date is kept as the text the table shows, never dropped."""
         if not text:
             return None
         s = str(text).strip()
         if not s or s.lower() == "nan":
             return None
-        try:
-            return datetime.strptime(s, "%Y-%m-%d").date()
-        except ValueError:
-            return None
+        for fmt in SituazioneTab._DATE_FORMATS:
+            try:
+                return datetime.strptime(s, fmt).date()
+            except ValueError:
+                continue
+        return s
 
     def _on_export(self):
         """Export the Situazione Generale table to a styled Excel file.

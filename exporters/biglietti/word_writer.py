@@ -9,9 +9,12 @@ import copy
 from pathlib import Path
 from typing import Any, Collection, Mapping
 
-from exporters.biglietti.excel_writer import TICKET_CELL_COLUMNS, ticket_hidden_labels
-from exporters.biglietti.fields import _clean, _number, _polmoni_segment
+from exporters.biglietti.excel_writer import ticket_hidden_labels
+from exporters.biglietti.fields import _clean, _number
 from exporters.biglietti.records import OrderRecord
+from exporters.biglietti.ticket_layout import (
+    TicketLayout, _format_date, cell_texts, default_layout, header_text, layout_for_code,
+)  # noqa: F401  (_format_date is re-exported by the biglietti_exporter facade)
 
 
 def export_word(
@@ -19,14 +22,15 @@ def export_word(
     template_path: Path,
     records: list[OrderRecord],
     stem: str = "",
-    hide_kamal_quantities: bool = False,
     hidden_columns: Mapping[str, Collection[str]] | None = None,
+    layouts: Mapping[str, TicketLayout] | None = None,
 ) -> None:
     """Create one Word file, one Biglietto page per order color.
 
-    hidden_columns ({customer code: labels}) are the columns switched off in the column
-    picker: the ticket cell that would print such a column is left empty (see
-    TICKET_CELL_COLUMNS).  Nothing hidden (the default) prints the whole ticket.
+    hidden_columns ({customer code: labels}) are the columns removed from the customer's Excel sheet (or kept empty)
+    in the column picker: a ticket never prints them.  ``layouts`` ({customer code: TicketLayout}) says which field
+    goes into which place of the template; without it each customer's saved layout is used (the default layout is
+    the ticket as it has always been).  Nothing hidden (the default) prints the whole ticket.
 
     Uses python-docx (lxml-backed) instead of the stdlib ElementTree, and
     deep-copies the template's own table element rather than re-parsing a
@@ -77,7 +81,8 @@ def export_word(
     for idx, record in enumerate(records):
         new_tbl = copy.deepcopy(template_tbl)
         hidden = ticket_hidden_labels(record.customer_code, (hidden_columns or {}).get(record.customer_code, ()))
-        _fill_ticket_table(new_tbl, record, qn, OxmlElement, stem, hide_kamal_quantities, hidden)
+        layout = (layouts or {}).get(record.customer_code) or layout_for_code(record.customer_code)
+        _fill_ticket_table(new_tbl, record, qn, OxmlElement, stem, hidden, layout)
         for row in new_tbl.findall(qn("w:tr")):
             cant_split = OxmlElement("w:cantSplit")
             row.get_or_add_trPr().append(cant_split)
@@ -96,21 +101,24 @@ def export_word(
 
 
 def _fill_ticket_table(
-    tbl, r: OrderRecord, qn, OxmlElement, stem: str, hide_kamal_quantities: bool = False,
-    hidden: Collection[str] = (),
+    tbl, r: OrderRecord, qn, OxmlElement, stem: str, hidden: Collection[str] = (), layout: TicketLayout | None = None,
 ) -> None:
     """Fill one ticket (a Word table of the Biglietti template) with an order record.
 
     Works on the raw WordprocessingML: each put(row, cell, text) clears the cell's
     runs, writes the text into the first run and applies the template's font size.
-    hide_kamal_quantities leaves the quantity/kg cells empty for EL KAMAL (customer 3019) tickets.
-    hidden: the column labels switched off -- their cells are written empty.
+    The places and what they print come from the customer's layout (the default layout is the ticket as it has always
+    been); hidden: the field labels that are not printed -- their places are written empty.
     """
     rows = tbl.findall(qn("w:tr"))
+    layout = layout or default_layout("ELVY")
 
     def put(row: int, cell: int, text: Any) -> None:
         """Write text into cell number `cell` of row number `row` (both 1-based) of the ticket table: clears the cell's runs, writes the text into the first run and applies the template's font size."""
-        c = rows[row - 1].findall(qn("w:tc"))[cell - 1]
+        try:
+            c = rows[row - 1].findall(qn("w:tc"))[cell - 1]
+        except IndexError:
+            raise ValueError(f"The Biglietti template has no row {row}, cell {cell}: the ticket layout prints there.") from None
         for p in c.findall(".//" + qn("w:p")):
             for t in p.findall(".//" + qn("w:t")):
                 t.text = ""
@@ -133,49 +141,12 @@ def _fill_ticket_table(
                 size.set(qn("w:val"), "28")
             break
 
-    def show(row: int, cell: int, text: Any) -> None:
-        """put() the text, or an empty cell when the column this cell prints is switched off."""
-        label = TICKET_CELL_COLUMNS.get((row, cell))
-        put(row, cell, "" if label in hidden else text)
-
-    put(1, 2, _ticket_header(r, stem, hidden))
-    show(2, 2, r.title); show(2, 3, r.formato); show(2, 4, r.article)
-    show(3, 2, r.raw_batch); show(4, 2, r.color_name); show(5, 2, r.colored_batch)
-    show(6, 2, r.dispo); show(6, 3, f"Ordine.  {r.order_no}"); show(7, 3, r.bagno)
-    ticket_quantity = None if r.customer_code == "3019" and hide_kamal_quantities else r.quantity_cones
-    ticket_kg = None if r.customer_code == "3019" and hide_kamal_quantities else r.kg
-    show(8, 2, ticket_quantity); show(9, 2, ticket_kg); show(10, 2, r.machine)
-    vmm = r.vmm22 if r.vmm22 is not None else r.raw_weight
-    show(11, 3, f"VMM22( {float(vmm):.2f} )Kg" if vmm is not None else "VMM22(       )Kg")
-
-
-def _format_date(value: Any) -> str:
-    try:
-        return value.strftime("%d/%m/%Y")
-    except AttributeError:
-        return _clean(value)
+    for (row, cell), text in cell_texts(r, layout, hidden).items():
+        put(row, cell, text)
 
 
 def _ticket_header(r: OrderRecord, stem: str, hidden: Collection[str] = ()) -> str:
-    """Top line of the ticket. Differs per customer:
-    - MED: first 3 letters of Cliente - Commento - Polmon - Cliente MED
-      (blank segments dropped rather than left as bare dashes).
-    - EL KAMAL: Cliente - Consegna.
-    - Everything else (ELVY): Cliente - Commento.  The header is per ticket,
-      so it must never inherit a batch/file suffix such as ``PG-X``.
-    A part whose column is in ``hidden`` (switched off in the column picker) is left out."""
-    def keep(label: str, text: str) -> str:
-        return "" if label in hidden else text
-
-    if r.customer_code == "3004":  # MED
-        polmon = _polmoni_segment(r.additional_raw)
-        parts = [keep("Cliente", r.customer_name[:3]), keep("Commento", r.commento),
-                 keep("POLMON", polmon), keep("Cliente MED", r.cliente_med)]
-        return "-".join(p for p in parts if p)
-    if r.customer_code == "3019":  # EL KAMAL
-        if not ({"Cliente", "Consegna"} & set(hidden)):
-            return f"{r.customer_name} - {_format_date(r.delivery)}"
-        parts = [keep("Cliente", r.customer_name), keep("Consegna", _format_date(r.delivery))]
-        return " - ".join(p for p in parts if p)
-    parts = [keep("Cliente", r.customer_name), keep("Commento", r.commento)]
-    return "-".join(part for part in parts if part)
+    """Top line of the ticket in the default layout (Cliente - Commento; MED adds Polmon and Cliente MED; EL KAMAL is
+    Cliente - Consegna).  The header is per ticket, so it never inherits a batch/file suffix such as ``PG-X``."""
+    from exporters.biglietti.ticket_layout import layout_for_code
+    return header_text(r, layout_for_code(r.customer_code), hidden)

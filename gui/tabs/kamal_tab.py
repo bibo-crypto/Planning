@@ -5,6 +5,7 @@ colour's Articolo via DFM (shared with Data Elvy) and optionally match raw
 yarn stock (Magazino), then export an Excel workbook.
 """
 import threading
+from exporters.master_formats import FILATO_FILE_NAME
 from pathlib import Path
 
 import tkinter as tk
@@ -60,6 +61,7 @@ from pipelines.ordine_kamal import (
     assign_bagno_prepostato,
     assign_ordine_kamal_machines,
     build_ordine_kamal_rows,
+    machine_batch_key,
     match_by_lotto,
 )
 from pipelines.ordini_elvy import export_filato_full, export_ordini_full, match_raw_yarn
@@ -622,7 +624,7 @@ class KamalTab(ttk.Frame):
                         )
                         assign_ordine_kamal_machines(ordini_rows)
                         if self._machine_totals_snapshot is not None:
-                            apply_order_consegna(ordini_rows, self._machine_totals_snapshot)
+                            apply_order_consegna(ordini_rows, self._machine_totals_snapshot, group_key=machine_batch_key)
                         assign_bagno_prepostato(ordini_rows, self._first_bagno_snapshot)
                         if lotti_summary is not None and not lotti_summary.empty:
                             match_by_lotto(ordini_rows, lotti_summary)
@@ -637,7 +639,7 @@ class KamalTab(ttk.Frame):
                 if self._kamal_filato_export_dir is None:
                     errors.append("Filato x Tinturia extraction was enabled but no Filato folder is selected.")
                 else:
-                    filato_path = self._kamal_filato_export_dir / "Filato x Tinturia.xlsx"
+                    filato_path = self._kamal_filato_export_dir / FILATO_FILE_NAME
                     try:
                         # From the matches themselves, not from the workbook's sheet: that sheet
                         # may have lost columns in the column picker, the ERP file never does.

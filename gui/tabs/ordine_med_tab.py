@@ -7,6 +7,7 @@ ordine_med.py for the full reverse-engineering notes.
 from __future__ import annotations
 
 import threading
+from exporters.master_formats import FILATO_FILE_NAME
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -404,7 +405,7 @@ class OrdineMedTab(ttk.Frame):
                 if not self.filato_folder or not self.filato_folder.is_dir():
                     raise ValueError("Filato extraction is enabled but no Filato folder is selected.")
                 ordine_med.export_filato_availability_workbook(
-                    self.filato_folder / "Filato X Tinturia.xlsx", availability, source_path=output_file
+                    self.filato_folder / FILATO_FILE_NAME, availability, source_path=output_file
                 )
 
             shortage_count = sum(1 for a in availability if a.disponibilita == "NO")

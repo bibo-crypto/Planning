@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from exporters.master_formats import FILATO_FILE_NAME
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -371,16 +372,43 @@ class SharedOrdersActionsMixin:
             messagebox.showerror("Delete Shipped Colors", str(exc), parent=parent)
 
         threading.Thread(target=worker, daemon=True).start()
+    _KIND_BY_CODE = {"3009": "elvy", "3004": "med", "3019": "el_kamal"}
+
+    def _template_for_code(self, customer_code: str):
+        """The Biglietti template of the customer with this ERP code (None when it has none)."""
+        return self.template_for(self._KIND_BY_CODE.get(str(customer_code), "elvy"))
+
+    def _ticket_files(self, destination: Path, records) -> list[tuple[Path, Path, list]]:
+        """[(file, template, records)]: the selected rows grouped by the Biglietti template of their customer.  One group
+        is written to ``destination``; with several groups each goes to ``destination`` + the customers' names."""
+        groups: dict[Path, list] = {}
+        for record in records:
+            groups.setdefault(self._template_for_code(record.customer_code), []).append(record)
+        files = []
+        for template, group in groups.items():
+            names = sorted({self._customer_name_for_code(r.customer_code) for r in group})
+            target = destination if len(groups) == 1 else destination.with_name(
+                f"{destination.stem}_{'_'.join(names)}{destination.suffix}")
+            files.append((target, template, group))
+        return files
+
+    def _customer_name_for_code(self, customer_code: str) -> str:
+        return {"3009": "ELVY", "3004": "MED", "3019": "EL_KAMAL"}.get(str(customer_code), str(customer_code))
+
     def _print_selected_shared(
         self, window, selected: dict[str, bool], record_by_iid: dict[str, object],
         move_assigned_pg_x: bool = False,
     ):
         """Print Biglietti for the selected rows: needs the template and a selection, writes to one stable output file (each print replaces the previous one) and runs the printing worker."""
-        if not self.template_path or not self.template_path.is_file():
-            return messagebox.showwarning("Missing Template", "Select the Biglietti.docx template first.", parent=window)
         records = [record_by_iid[iid] for iid, is_selected in selected.items() if is_selected]
         if not records:
             return messagebox.showwarning("No Orders Selected", "Select at least one color to print.", parent=window)
+        missing = sorted({self._customer_name_for_code(r.customer_code) for r in records
+                          if self._template_for_code(r.customer_code) is None})
+        if missing:
+            return messagebox.showwarning(
+                "Missing Template", "Select the Forma Biglietti of " + ", ".join(missing)
+                + " first: open “Biglietto…” on its page.", parent=window)
         # Keep one stable output file: every print replaces the previous
         # document with only the records passed in this time. Shared by
         # both "Print Selected Biglietti" (checked rows) and "Print
@@ -417,10 +445,15 @@ class SharedOrdersActionsMixin:
         try:
             # Each ticket follows the column choice made for its customer on the Biglietti page.
             from utility.column_selection import ticket_hidden_by_customer_code
-            export_word(destination, self.template_path, records, stem="Selected Orders",
-                        hidden_columns=ticket_hidden_by_customer_code())
+            hidden = ticket_hidden_by_customer_code()
+            # Each customer has its own Biglietti template: customers that share one template are printed together
+            # into the usual file, any other group goes to a file named after its customers.
+            created = []
+            for target, template, group in self._ticket_files(destination, records):
+                export_word(target, template, group, stem="Selected Orders", hidden_columns=hidden)
+                created.append(target)
             self._set_status(f"Created {len(records)} selected Biglietti.")
-            lines.append(f"Created:\n{destination}")
+            lines.append("Created:\n" + "\n".join(str(path) for path in created))
         except Exception as exc:
             self._logger.exception("Shared Excel Biglietti (Word) failed")
             had_error = True
@@ -438,7 +471,7 @@ class SharedOrdersActionsMixin:
             if filato_records:
                 _codes, _density, _vmm, _prices, summary = self._load_common_sources()
                 rows = _filato_rows(filato_records, [], summary)
-            filato_path = self.shared_excel_path.parent / "Filato X Tinturia.xlsx"
+            filato_path = self.shared_excel_path.parent / FILATO_FILE_NAME
             export_filato_full(filato_path, [
                 RawYarnMatch(
                     articolo=str(row.get("Articolo", "")), titolo=str(row.get("Titolo", "")),

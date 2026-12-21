@@ -15,6 +15,8 @@ class MasterDataTab(ttk.Frame):
         "Customers": ("customers", ("code", "name")),
         "Machines": ("machines", ("code", "number", "rocche")),
         "Delave -> Lino": ("delave_map", ("delave_articolo", "raw_articolo", "titolo")),
+        # Biglietti finds the customer of every Data Biglietti row from the start of its Articolo.
+        "Articolo -> Cliente": ("articolo_clients", ("articolo", "cliente", "codice_cliente")),
     }
 
     REVIEW_COLUMNS = (
@@ -94,6 +96,10 @@ class MasterDataTab(ttk.Frame):
                 problem = master_data.validate_machine(item, self._data[key], tree.index(selected[0]) if selected else None)
                 if problem:
                     messagebox.showwarning("Invalid machine", problem, parent=win); return
+            if key == "articolo_clients":
+                problem = master_data.validate_articolo_client(item, self._data[key], tree.index(selected[0]) if selected else None)
+                if problem:
+                    messagebox.showwarning("Invalid Articolo -> Cliente", problem, parent=win); return
             if selected: self._data[key][tree.index(selected[0])] = item
             else: self._data[key].append(item)
             master_data.save(self._data); self._refresh(key); self._on_data_changed(); win.destroy()
