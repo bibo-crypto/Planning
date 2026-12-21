@@ -1,9 +1,9 @@
 """Which columns of each output sheet the planner wants.
 
-Single responsibility: remember, per page and per sheet, the columns the user turned
-OFF, and filter a column list / header list / value row accordingly.  No Tk and no
-Excel in here -- the pages open the picker (gui/column_picker.py), the exporters call
-the small filter helpers below.
+Single responsibility: remember, per page and per sheet, whether each column is shown,
+kept empty or removed, and filter a column list / header list / value row accordingly.
+No Tk and no Excel in here -- the pages open the picker (gui/column_picker.py), the
+exporters call the small filter helpers below.
 
 Why "hidden" and not "selected": a column that is added to the program later has never
 been seen by the user, so it must show up by default.  Storing only what was switched
@@ -12,10 +12,14 @@ off gives exactly that, and an empty file means "everything, as before".
 Storage: ``settings/column_selection.json``::
 
     {"ordine_med": {"hidden": {"Ordine da creare": ["NOTA grg"]},
+                    "empty": {"Ordine da creare": ["PREZZO"]},
                     "order": {"Ordine da creare": ["CLIENTE", "ARTICOLO", ...]}}}
 
 The same file keeps the ORDER the planner dragged the columns into (``"order"`` below);
 a column the saved order does not know (added to the program later) goes after the others.
+
+A column can be kept but EMPTY (``"empty"`` below: the header stays, the cells are blank). A column that is hidden or
+empty in a Biglietti customer's sheet is never printed on that customer's Word ticket.
 
 A sheet can never end up with no column at all: if every column of a sheet is switched
 off, the filters below return the full list instead (an empty sheet is never useful).
@@ -52,21 +56,31 @@ _lock = threading.RLock()
 
 # --------------------------------------------------------------------------- storage
 class SheetChoice(frozenset):
-    """The labels switched off for one sheet (a frozenset), plus the column order the planner chose.
+    """The labels removed from one sheet (a frozenset), chosen order, and columns kept EMPTY.
 
     Because it is a frozenset every consumer that only asks "is this label hidden?" keeps
-    working; visible_positions() also honours ``order``.
+    working; visible_positions() also honours ``order``; ``empty`` lists the labels whose
+    header stays but whose cells are written blank.
     """
     order: tuple[str, ...] = ()
+    empty: tuple[str, ...] = ()
 
-    def __new__(cls, hidden: Iterable[str] = (), order: Iterable[str] = ()):
+    def __new__(cls, hidden: Iterable[str] = (), order: Iterable[str] = (), empty: Iterable[str] = ()):
         obj = super().__new__(cls, hidden)
         obj.order = tuple(order)
+        obj.empty = tuple(empty)
         return obj
 
 
+# What a page starts with until the planner saves a choice of its own: EL KAMAL's tickets and sheet have always left
+# Rocche and KG blank.  Saving a choice -- even "show everything" -- replaces it.
+DEFAULT_EMPTY: dict[str, dict[str, tuple[str, ...]]] = {
+    "biglietti_el_kamal": {"EL_KAMAL": ("Rocche", "KG")},
+}
+
+
 def _read_all() -> dict[str, dict[str, dict[str, list[str]]]]:
-    """The whole file as {page: {"hidden": {sheet: [...]}, "order": {sheet: [...]}}}; a missing or broken file is "nothing chosen"."""
+    """The whole file as {page: {"hidden": ..., "empty": ..., "order": ...}}; missing/broken is "nothing chosen"."""
     try:
         if not COLUMN_SELECTION_FILE.is_file():
             return {}
@@ -86,23 +100,27 @@ def _read_all() -> dict[str, dict[str, dict[str, list[str]]]]:
                 for sheet, labels in (kinds.get(kind) or {}).items()
                 if isinstance(labels, list)
             }
-            for kind in ("hidden", "order")
+            for kind in ("hidden", "order", "empty")
             if isinstance(kinds.get(kind) or {}, dict)
         }
     return clean
 
 
 def load_hidden(page_key: str) -> dict[str, SheetChoice]:
-    """{sheet title: SheetChoice} for one page: what is switched off and the chosen order.
+    """{sheet title: SheetChoice} for one page: what is switched off, the chosen order and what is kept empty.
 
-    Only sheets the user changed are listed (an empty dict means "everything, as before")."""
+    Only sheets the user changed are listed (an empty dict means "everything, as before").  A page that has no saved
+    choice at all starts with DEFAULT_EMPTY (EL KAMAL: Rocche and KG blank)."""
     with _lock:
-        kinds = _read_all().get(page_key, {})
-    hidden, order = kinds.get("hidden", {}), kinds.get("order", {})
+        saved = _read_all()
+    if page_key not in saved and page_key in DEFAULT_EMPTY:
+        return {sheet: SheetChoice((), (), empty) for sheet, empty in DEFAULT_EMPTY[page_key].items()}
+    kinds = saved.get(page_key, {})
+    hidden, order, empty = kinds.get("hidden", {}), kinds.get("order", {}), kinds.get("empty", {})
     return {
-        sheet: SheetChoice(hidden.get(sheet, ()), order.get(sheet, ()))
-        for sheet in set(hidden) | set(order)
-        if hidden.get(sheet) or order.get(sheet)
+        sheet: SheetChoice(hidden.get(sheet, ()), order.get(sheet, ()), empty.get(sheet, ()))
+        for sheet in set(hidden) | set(order) | set(empty)
+        if hidden.get(sheet) or order.get(sheet) or empty.get(sheet)
     }
 
 
@@ -115,14 +133,20 @@ def save_hidden(
     page_key: str,
     hidden: Mapping[str, Iterable[str]],
     order: Mapping[str, Iterable[str]] | None = None,
+    empty: Mapping[str, Iterable[str]] | None = None,
 ) -> None:
-    """Replace the saved choice of one page.  Sheets with nothing changed are not stored."""
+    """Replace the saved choice of one page.  Sheets with nothing changed are not stored.
+
+    A page that has a DEFAULT_EMPTY always keeps its entry, even when it says "show everything": otherwise the
+    default would come back."""
     with _lock:
         data = _read_all()
         kept_hidden = {sheet: sorted(set(labels)) for sheet, labels in hidden.items() if set(labels)}
         kept_order = {sheet: list(labels) for sheet, labels in (order or {}).items() if list(labels)}
-        if kept_hidden or kept_order:
-            data[page_key] = {"hidden": kept_hidden, "order": kept_order}
+        kept_empty = {sheet: sorted(set(labels) - set(hidden.get(sheet, ())))
+                      for sheet, labels in (empty or {}).items() if set(labels) - set(hidden.get(sheet, ()))}
+        if kept_hidden or kept_order or kept_empty or page_key in DEFAULT_EMPTY:
+            data[page_key] = {"hidden": kept_hidden, "order": kept_order, "empty": kept_empty}
         else:
             data.pop(page_key, None)
         try:
@@ -132,8 +156,14 @@ def save_hidden(
 
 
 def reset(page_key: str) -> None:
-    """Forget the choice of one page: every column is shown again."""
-    save_hidden(page_key, {})
+    """Forget the choice of one page: every column is shown again (a page with DEFAULT_EMPTY goes back to its default)."""
+    with _lock:
+        data = _read_all()
+        data.pop(page_key, None)
+        try:
+            atomic_write_text(COLUMN_SELECTION_FILE, json.dumps(data, indent=2, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not save the column selection: %s", exc)
 
 
 def hidden_for_sheet(page_key: str, sheet: str) -> frozenset[str]:
@@ -141,16 +171,28 @@ def hidden_for_sheet(page_key: str, sheet: str) -> frozenset[str]:
     return load_hidden(page_key).get(sheet, frozenset())
 
 
-def ticket_hidden_by_customer_code() -> dict[str, frozenset[str]]:
-    """{customer code: labels switched off} for the Word tickets.
+def has_saved_choice(page_key: str) -> bool:
+    """True when the planner has saved a choice for this page (even "show everything")."""
+    with _lock:
+        return page_key in _read_all()
 
-    A ticket prints what the customer's Excel sheet shows, so the Biglietti page's choice
-    for that sheet is the choice for the ticket as well.
+
+def empty_for_sheet(page_key: str, sheet: str) -> tuple[str, ...]:
+    """The labels kept empty (header stays, cells blank) for one sheet of one page."""
+    return load_hidden(page_key).get(sheet, SheetChoice()).empty
+
+
+def ticket_hidden_by_customer_code() -> dict[str, frozenset[str]]:
+    """{customer code: labels a Word ticket must NOT print}.
+
+    A ticket prints what the customer's Excel sheet shows, so every column the Biglietti page removed from that sheet
+    -- or keeps empty -- is left off the ticket as well (VMM22 included): the two can never disagree.
     """
-    return {
-        code: frozenset(hidden_for_sheet(page, BIGLIETTI_SHEET_NAMES[page]))
-        for page, code in BIGLIETTI_CUSTOMER_CODES.items()
-    }
+    result: dict[str, frozenset[str]] = {}
+    for page, code in BIGLIETTI_CUSTOMER_CODES.items():
+        choice = load_hidden(page).get(BIGLIETTI_SHEET_NAMES[page], SheetChoice())
+        result[code] = frozenset(choice) | frozenset(choice.empty)
+    return result
 
 
 # --------------------------------------------------------------------------- filtering
@@ -180,6 +222,18 @@ def pick_headers(headers: Sequence[T], hidden: Collection[str] | None) -> list[T
 def pick_values(values: Sequence[T], positions: Sequence[int]) -> list[T]:
     """One data row reduced to the columns at ``positions`` (from visible_positions)."""
     return [values[i] for i in positions]
+
+
+def blank_empty_values(
+    values: Sequence[T],
+    labels: Sequence[str],
+    choice: Collection[str] | None,
+) -> list[T | None]:
+    """Keep selected headers but blank their corresponding data cells."""
+    if len(values) != len(labels):
+        raise ValueError("Column labels and values must have the same length.")
+    empty = frozenset(getattr(choice, "empty", ()))
+    return [None if label in empty else value for label, value in zip(labels, values)]
 
 
 def pick_columns(columns: Sequence[tuple[str, str, str]], hidden: Collection[str] | None) -> list[tuple[str, str, str]]:

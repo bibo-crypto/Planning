@@ -35,7 +35,8 @@ class Host(SharedOrdersWindowMixin, tk.Frame):
 
     def __getattr__(self, name):
         if name in {"_pg_x_row_action_in_background", "_delete_shipped_colors", "_print_assigned_pgx", "_print_selected_shared",
-                    "_smart_auto_assign_pg_x", "_upload_pgx_gg_file", "_save_pg_x_in_background", "_save_pg_x_details_in_background"}:
+                    "_delete_dispo_in_background", "_smart_auto_assign_pg_x", "_upload_pgx_gg_file",
+                    "_save_pg_x_in_background", "_save_pg_x_details_in_background"}:
             return self._record(name)
         raise AttributeError(name)
 
@@ -45,6 +46,7 @@ class Dialogs:
         self.answer, self.warnings, self.asked = answer, [], []
         monkeypatch.setattr(messagebox, "showwarning", lambda title, text, **kw: self.warnings.append((title, text)))
         monkeypatch.setattr(messagebox, "askyesno", lambda title, text, **kw: (self.asked.append((title, text)), self.answer)[1])
+        monkeypatch.setattr(messagebox, "askokcancel", lambda title, text, **kw: (self.asked.append((title, text)), self.answer)[1])
 
 
 @pytest.fixture
@@ -251,6 +253,47 @@ def test_delete_confirmed_hands_the_selected_batches_to_the_background_action(ro
     name, args, _kwargs = window.host.calls[-1]
     assert name == "_pg_x_row_action_in_background"
     assert args[1] == "delete" and args[2] == ["1", "2"] and args[3] == "Orders" and args[4] is window.data
+
+
+def test_delete_dispo_dialog_lists_parent_dispos_from_both_sheets(root):
+    data = {
+        "Orders": [
+            record("1", dispo="D-0005-001"),
+            record("2", dispo="D-0005-002"),
+            record("3", dispo="D-0006-001"),
+        ],
+        "PG-X": [record("4", dispo="D-0005-003")],
+    }
+    window = open_window(root, data)
+    click(window, "Delete Dispo")
+    dialog = next(w for w in window.winfo_children() if isinstance(w, tk.Toplevel))
+    combo = next(w for w in walk(dialog) if isinstance(w, ttk.Combobox))
+
+    assert tuple(combo.cget("values")) == ("D-0005 (3 row(s))", "D-0006 (1 row(s))")
+
+
+def test_delete_dispo_cancel_does_not_run_the_delete(root, dialogs):
+    window = open_window(root)
+    click(window, "Delete Dispo")
+    dialog = next(w for w in window.winfo_children() if isinstance(w, tk.Toplevel))
+    dialogs.answer = False
+    click(dialog, "Delete Selected Dispo")
+
+    assert dialogs.asked[0][0] == "Permanent Delete Dispo"
+    assert "permanently deleted" in dialogs.asked[0][1]
+    assert window.host.calls == [] and dialog.winfo_exists()
+
+
+def test_confirmed_delete_dispo_dispatches_the_selected_parent_id(root, dialogs):
+    data = {"Orders": [record("1", dispo="D-0005-001")], "PG-X": [record("2", dispo="D-0005-002")]}
+    window = open_window(root, data)
+    click(window, "Delete Dispo")
+    dialog = next(w for w in window.winfo_children() if isinstance(w, tk.Toplevel))
+    dialogs.answer = True
+    click(dialog, "Delete Selected Dispo")
+
+    name, args, _kwargs = window.host.calls[-1]
+    assert name == "_delete_dispo_in_background" and args[1:3] == ("5", 2)
 
 
 def test_send_to_orders_is_only_for_the_pgx_page(root, dialogs):

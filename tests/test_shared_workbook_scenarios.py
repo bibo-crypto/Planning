@@ -166,6 +166,40 @@ def test_deleting_rows_removes_only_the_selected_ones_from_the_chosen_sheet(work
     assert sw.delete_shared_rows(workbook, ["999"], "Orders") == 0
 
 
+def test_deleting_a_dispo_removes_its_rows_from_both_sheets_and_archives_them(tmp_path):
+    path = tmp_path / "dispo-delete.xlsx"
+    records = [
+        rec("10", "12", dispo="D-0005-001"),
+        rec("2", "13", dispo="D-0005-002"),
+        rec("abc", "14", dispo="D-0006-001"),
+        rec("3", "", dispo="D-0005-003"),
+        rec("4", "", dispo="D-0007-001"),
+    ]
+    sw.append_create_excel(path, records, "Acme")
+
+    assert sw.delete_shared_dispo(path, "D-5") == 3
+    assert keys(path, "Orders") == ["abc"]
+    assert keys(path, "PG-X") == ["4"]
+    archived = [
+        row for row in history(path, "all")
+        if row["status"] == "archived" and row["archived_reason"] == "deleted"
+    ]
+    assert {(row["sheet_name"], row["partita_col"]) for row in archived} == {
+        ("Orders", "10"), ("Orders", "2"), ("PG-X", "3"),
+    }
+
+
+def test_deleting_a_dispo_that_is_no_longer_present_is_an_error(workbook):
+    with pytest.raises(ValueError, match="was not found in the shared Excel"):
+        sw.delete_shared_dispo(workbook, "D-999")
+
+
+def test_deleting_a_dispo_refuses_a_stale_row_count(workbook):
+    with pytest.raises(ValueError, match="workbook changed since the Dispo list was loaded"):
+        sw.delete_shared_dispo(workbook, "D1", expected_count=1)
+    assert len(keys(workbook, "Orders")) + len(keys(workbook, "PG-X")) == 5
+
+
 # ------------------------------------------------------------------ shipped / history
 def test_a_shipped_delete_is_archived_in_the_shipped_history(workbook):
     assert sw.delete_shipped_shared_rows(workbook, ["abc"], "Orders") == 1

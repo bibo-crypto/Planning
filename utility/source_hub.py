@@ -53,8 +53,9 @@ PAGE_SOURCES: dict[str, list[str]] = {
     "ordine_elvy": ["dfm", "listini", "magazino", "lotti"],
     # Biglietti: Articoli (titolo/marca), Densità, Magazino (stock), Listini (prices).
     "biglietti": ["articoli", "densita", "magazino", "listini"],
-    # Biglietti's two input files: the Dispo export and the customer orders (customer + comment by Partita).
-    "biglietti_inputs": ["data_biglietti", "wincoint"],
+    # Biglietti's one input file: Data Biglietti (the Dispo export; its Note column is the order comment and the
+    # customer comes from the Articolo -> Cliente table of Master Data).
+    "biglietti_inputs": ["data_biglietti"],
     "magazino": ["magazino", "lotti"],
     "prezzi": ["listini", "articoli"],
     "situazione_extra": ["magazino", "lotti", "densita"],

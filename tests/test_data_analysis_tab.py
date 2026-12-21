@@ -315,20 +315,24 @@ def test_export_adds_machine_month_and_customer_sheets(root, tmp_path, monkeypat
     monkeypatch.setattr(module.messagebox, "showinfo", lambda *a, **k: None)
     tab.export()
     book = openpyxl.load_workbook(target)
-    assert book.sheetnames == ["Findings", "Machines", "Months", "Customers", "Machines by month", "Customers by month"]
+    assert book.sheetnames == ["Findings", "Months", "Machines", "Customers", "Machines by month", "Customers by month"]
     machines = list(book["Machines"].iter_rows(values_only=True))
-    assert machines[0][0] == "Machine" and machines[1][0] == "MC04" and machines[1][1] == 300
-    assert machines[2][machines[0].index("median_over_min")] is None                 # NaN is an empty cell
+    assert machines[0] == ("Machine", "Runs", "Kg", "Re-dye", "Water/kg", "Consume acqua")       # the page's columns, nothing else
+    assert machines[1] == ("MC04", 300, 210000.0, 0.04, 75.7, 15000.0)
+    assert machines[2][4] is None                                                                  # NaN is an empty cell, as on the page
     machine_sheet = book["Machines"]
-    machine_headers = [cell.value for cell in machine_sheet[1]]
-    assert type(machine_sheet.cell(2, machine_headers.index("runs") + 1).value) is int
-    redye_cell = machine_sheet.cell(2, machine_headers.index("redye_share") + 1)
-    over_cell = machine_sheet.cell(2, machine_headers.index("over_pct") + 1)
+    assert type(machine_sheet.cell(2, 2).value) is int
+    redye_cell = machine_sheet.cell(2, 4)
     assert redye_cell.value == pytest.approx(0.04) and redye_cell.number_format == "0.0%"
-    assert over_cell.value == pytest.approx(-32.1) and over_cell.number_format == '0.0"%"'
+    assert machine_sheet.cell(2, 3).number_format == "#,##0" and machine_sheet.cell(2, 5).number_format == "0"
     monthly = list(book["Machines by month"].iter_rows(values_only=True))
-    assert monthly[0][:3] == ("Month", "Machine", "runs") and monthly[1][:3] == ("2026-09", "MC04", 200)
+    assert monthly[0] == ("Month", "Machine", "Runs", "Kg", "Re-dye", "Water/kg", "Consume acqua")
+    assert monthly[1][:3] == ("2026-09", "MC04", 200)
+    assert monthly[-1][:2] == ("2026-10", "MC11") and monthly[-1][2:] == (0, 0, 0, 0, 0)        # no run that month: zeros, like the page
     assert list(book["Customers by month"].iter_rows(values_only=True))[1][:2] == ("2026-09", "EL KAMAL")
+    for removed in ("avg_kg", "runs_with_times", "median_over_min", "median_theo_min", "alarms_per_run", "manual_per_run",
+                    "over_pct", "water_excluded", "Manual/run", "Alarms/run"):
+        assert not any(removed in str(cell.value) for sheet in book.worksheets[1:] for cell in sheet[1])
     assert book["Findings"].auto_filter.ref == book["Findings"].dimensions
     assert book["Findings"].freeze_panes == "A2"
     assert book["Months"].sheet_view.showGridLines is False
@@ -630,3 +634,47 @@ def test_an_empty_page_has_nothing_in_the_linked_tables_and_no_error(root):
     assert pump(root, lambda: tab.report is not None)
     assert rows_of(tab.month_tree) == [] and rows_of(tab.machine_tree) == [] and rows_of(tab.customer_tree) == []
     tab._on_month_selected()
+
+
+def _shown(value, number_format):
+    """The text Excel shows for *value* with one of the production sheets' number formats."""
+    if value is None:
+        return ""
+    if number_format == "0.0%":
+        return f"{value * 100:.1f}%"
+    return f"{value:,.0f}" if number_format == "#,##0" else f"{value:.0f}"
+
+
+def _sheet_rows(book, title):
+    sheet = book[title]
+    return [tuple(_shown(c.value, c.number_format) if c.value is None or isinstance(c.value, (int, float)) else c.value for c in row)
+            for row in sheet.iter_rows(min_row=2)]
+
+
+def test_every_production_sheet_equals_what_the_page_shows(root, tmp_path, monkeypatch):
+    """Months / Machines / Customers for the whole period and for each month: the Excel sheets read like the three tables."""
+    result = report(*SAMPLE)
+    result.insights = sample_insights()
+    tab = make_tab(root, result)
+    tab.start()
+    assert pump(root, lambda: tab.report is not None)
+    target = tmp_path / "out.xlsx"
+    monkeypatch.setattr(module.filedialog, "asksaveasfilename", lambda **k: str(target))
+    monkeypatch.setattr(module.messagebox, "showinfo", lambda *a, **k: None)
+    tab.export()
+    book = openpyxl.load_workbook(target)
+
+    assert [tuple(c.value for c in book["Months"][1]), tuple(c.value for c in book["Machines"][1]),
+            tuple(c.value for c in book["Customers"][1])] == [
+        tuple(col[1] for col in tab._MONTH_COLUMNS), tuple(col[1] for col in tab._MACHINE_COLUMNS),
+        tuple(col[1] for col in tab._CUSTOMER_COLUMNS)]
+
+    assert _sheet_rows(book, "Months") == [tuple(v) for v in rows_of(tab.month_tree)]
+    assert _sheet_rows(book, "Machines") == [tuple(v) for v in rows_of(tab.machine_tree)]
+    assert _sheet_rows(book, "Customers") == [tuple(v) for v in rows_of(tab.customer_tree)]
+    machines_by_month = _sheet_rows(book, "Machines by month")
+    customers_by_month = _sheet_rows(book, "Customers by month")
+    for month in ("2026-09", "2026-10"):
+        select_month(root, tab, month)
+        assert [row[1:] for row in machines_by_month if row[0] == month] == [tuple(v) for v in rows_of(tab.machine_tree)]
+        assert [row[1:] for row in customers_by_month if row[0] == month] == [tuple(v) for v in rows_of(tab.customer_tree)]

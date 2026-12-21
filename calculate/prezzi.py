@@ -5,6 +5,8 @@ import json
 from functools import lru_cache
 from pathlib import Path
 import re
+import shutil
+from datetime import datetime
 
 import pandas as pd
 
@@ -112,6 +114,7 @@ def _find_column(columns, *aliases):
 
 _REFERENCE_MAP_PATH = Path(__file__).resolve().parent.parent / "data" / "prezzi_category_map.json"
 _CATEGORY_OVERRIDES_PATH = APP_DATA_DIR / "settings" / "prezzi_category_overrides.json"
+_CATEGORY_ALIASES_PATH = APP_DATA_DIR / "settings" / "prezzi_category_aliases.json"
 
 
 def reference_map_fingerprint() -> tuple[int, int] | None:
@@ -130,6 +133,14 @@ def reference_map_fingerprint() -> tuple[int, int] | None:
 def _category_overrides_fingerprint() -> tuple[int, int] | None:
     try:
         stat = _CATEGORY_OVERRIDES_PATH.stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+def _category_aliases_fingerprint() -> tuple[int, int] | None:
+    try:
+        stat = _CATEGORY_ALIASES_PATH.stat()
     except OSError:
         return None
     return (stat.st_mtime_ns, stat.st_size)
@@ -161,7 +172,12 @@ def category_sources_fingerprint() -> tuple:
     include this in its key, or it keeps serving the old categories after an
     assignment is added or removed in Master Data > Category Review.
     """
-    return (reference_map_fingerprint(), _category_overrides_fingerprint(), _articoli_marca_fingerprint())
+    return (
+        reference_map_fingerprint(),
+        _category_overrides_fingerprint(),
+        _category_aliases_fingerprint(),
+        _articoli_marca_fingerprint(),
+    )
 
 
 @lru_cache(maxsize=1)
@@ -228,6 +244,123 @@ def load_category_overrides() -> dict[str, str]:
     return _load_category_overrides()
 
 
+def _load_category_aliases() -> dict[str, str]:
+    path = _CATEGORY_ALIASES_PATH
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.error("Prezzi: couldn't load category changes %s: %s", path, exc)
+        return {}
+    if not isinstance(raw, dict):
+        logger.error("Prezzi: category changes in %s must be a JSON object", path)
+        return {}
+    aliases = {}
+    for source, target in raw.items():
+        source_name = _format_category(source)
+        if source_name:
+            aliases[source_name.casefold()] = _format_category(target)
+    return aliases
+
+
+def _resolve_category(category: str, aliases: dict[str, str] | None = None) -> str:
+    current = _format_category(category)
+    aliases = _load_category_aliases() if aliases is None else aliases
+    visited = set()
+    while current and current.casefold() in aliases:
+        key = current.casefold()
+        if key in visited:
+            logger.error("Prezzi: cyclic category changes detected for %r", category)
+            return ""
+        visited.add(key)
+        current = aliases[key]
+    return current
+
+
+def _category_redirects_to_empty(category: str, aliases: dict[str, str]) -> bool:
+    current = _format_category(category)
+    visited = set()
+    while current and current.casefold() in aliases:
+        key = current.casefold()
+        if key in visited:
+            return True
+        visited.add(key)
+        current = aliases[key]
+        if not current:
+            return True
+    return False
+
+
+def _effective_article_categories() -> dict[str, str]:
+    aliases = _load_category_aliases()
+    sources = _reference_category_map() | _load_category_overrides()
+    return {
+        article: resolved
+        for article, category in sources.items()
+        if (resolved := _resolve_category(category, aliases))
+    }
+
+
+def category_article_counts(df: pd.DataFrame | None = None) -> dict[str, int]:
+    categories = _effective_article_categories()
+    if df is not None and not df.empty and {"CLARTICOLO", "CATEGORY"}.issubset(df.columns):
+        aliases = _load_category_aliases()
+        for article, category in df[["CLARTICOLO", "CATEGORY"]].itertuples(index=False, name=None):
+            article_key = clean_text(article).upper()
+            if article_key and article_key not in categories:
+                resolved = _resolve_category(category, aliases)
+                if resolved:
+                    categories[article_key] = resolved
+    counts: dict[str, int] = {}
+    for category in categories.values():
+        counts[category] = counts.get(category, 0) + 1
+    return counts
+
+
+def _save_category_aliases(aliases: dict[str, str]) -> None:
+    path = _CATEGORY_ALIASES_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    backup = path.with_name(f"{path.stem}_{stamp}.bak")
+    if path.exists():
+        shutil.copy2(path, backup)
+    from utility.atomic import atomic_write_text
+    if not backup.exists():
+        atomic_write_text(backup, "{}")
+    atomic_write_text(path, json.dumps(aliases, ensure_ascii=False, indent=2, sort_keys=True))
+
+
+def rename_category(source: str, target: str) -> None:
+    """Rename a category or merge it into another category without editing the bundled map."""
+    source_name = _format_category(source)
+    target_name = _format_category(target)
+    if not source_name or not target_name:
+        raise ValueError("Both source and destination categories are required.")
+    aliases = _load_category_aliases()
+    source_key = source_name.casefold()
+    resolved_target = _resolve_category(target_name, aliases)
+    if not resolved_target or source_key == resolved_target.casefold():
+        raise ValueError("Choose a different, non-removed destination category.")
+    aliases[source_key] = resolved_target
+    if _resolve_category(source_name, aliases).casefold() != resolved_target.casefold():
+        raise ValueError("This change would create a category cycle.")
+    _save_category_aliases(aliases)
+
+
+def delete_category(category: str) -> None:
+    """Remove a category; its articles stay uncategorized rather than inheriting its price."""
+    category_name = _format_category(category)
+    if not category_name:
+        raise ValueError("A category is required.")
+    aliases = _load_category_aliases()
+    category_key = category_name.casefold()
+    if _resolve_category(category_name, aliases).casefold() != category_key:
+        raise ValueError("Choose an active category.")
+    aliases[category_key] = ""
+    _save_category_aliases(aliases)
+
+
 def save_category_override(article: str, category: str) -> None:
     """Store a manual category for an article (both are required).
     Written through a temporary file and replaced in one step, so a crash cannot leave a half-written file.
@@ -236,6 +369,8 @@ def save_category_override(article: str, category: str) -> None:
     category_value = _format_category(category)
     if not article_key or not category_value:
         raise ValueError("Both article and category are required.")
+    if _category_redirects_to_empty(category_value, _load_category_aliases()):
+        raise ValueError("This category was removed. Choose another category.")
     overrides = _load_category_overrides()
     overrides[article_key] = category_value
     path = _CATEGORY_OVERRIDES_PATH
@@ -278,8 +413,9 @@ def known_categories(df: pd.DataFrame | None = None) -> list[str]:
     if df is not None and not df.empty and "CATEGORY" in df.columns:
         names += [value for value in df["CATEGORY"].dropna() if clean_text(value)]
     unique: dict[str, str] = {}
+    aliases = _load_category_aliases()
     for name in names:
-        formatted = _format_category(name)
+        formatted = _resolve_category(name, aliases)
         if formatted:
             unique.setdefault(formatted.casefold(), formatted)
     return sorted(unique.values(), key=str.casefold)
@@ -374,12 +510,12 @@ def category_for_article(article) -> str:
     key = clean_text(article).upper()
     if not key:
         return ""
-    mapping = _reference_category_map() | _load_category_overrides()
+    mapping = _effective_article_categories()
     category = mapping.get(key, "")
     if not category and key[:1] in {"C", "G"}:
         twin = ("G" if key[0] == "C" else "C") + key[1:]
         category = mapping.get(twin, "")
-    return _format_category(category) if category else ""
+    return category
 
 
 def customer_for_article(article) -> str:
@@ -477,19 +613,35 @@ def enrich_categories(df: pd.DataFrame) -> pd.DataFrame:
     # review notification alive.
     out = df.drop(columns=[c for c in ("_CATEGORY_REVIEW", "_CATEGORY_SUGGESTION", "_CATEGORY_EVIDENCE")
                            if c in df.columns])
-    provided_category = (
+    aliases = _load_category_aliases()
+    provided_category_raw = (
         out["CATEGORY"].map(clean_text)
         if "CATEGORY" in out.columns
         else pd.Series("", index=out.index, dtype="object")
     )
+    provided_category = provided_category_raw.map(lambda value: _resolve_category(value, aliases))
     article_categories = _reference_category_map()
     customers = _category_customer_map(article_categories)
     article_keys = out["CLARTICOLO"].map(lambda value: clean_text(value).upper())
-    out["CATEGORY"] = article_keys.map(article_categories).fillna("")
+    manual_overrides = _load_category_overrides()
+    raw_article_categories = article_categories | manual_overrides
+    removed_articles = {
+        article for article, category in raw_article_categories.items()
+        if _category_redirects_to_empty(category, aliases)
+    }
+    out["CATEGORY"] = article_keys.map(
+        lambda article: _resolve_category(article_categories.get(article, ""), aliases)
+    ).fillna("")
     out["CATEGORY"] = provided_category.where(provided_category.ne(""), out["CATEGORY"])
-    overrides = _load_category_overrides()
-    manual_categories = article_keys.map(overrides).fillna("")
+    manual_categories = article_keys.map(
+        lambda article: _resolve_category(manual_overrides.get(article, ""), aliases)
+    ).fillna("")
     out["CATEGORY"] = manual_categories.where(manual_categories.ne(""), out["CATEGORY"])
+    blocked_articles = article_keys.isin(removed_articles)
+    provided_removed = provided_category_raw.map(
+        lambda value: _category_redirects_to_empty(value, aliases)
+    )
+    blocked_articles |= provided_removed & ~article_keys.isin(raw_article_categories)
     customer_col = _find_column(out.columns, "CUSTOMER", "CLIENTE", "CLCLIENTE", "CODCLIENTE")
     marca_col = _find_column(out.columns, "MARCA", "BRAND", "MARCHIO")
     if customer_col and marca_col:
@@ -497,7 +649,7 @@ def enrich_categories(df: pd.DataFrame) -> pd.DataFrame:
         marca = out[marca_col].map(clean_text)
         category = customer + " - " + marca
         category = category.mask(customer.eq(""), marca).mask(marca.eq(""), customer)
-        fill_category = out["CATEGORY"].eq("") & category.ne("")
+        fill_category = out["CATEGORY"].eq("") & category.ne("") & ~blocked_articles
         out.loc[fill_category, "CATEGORY"] = category[fill_category]
 
     # Preferred fallback for articles not covered by the static category map:
@@ -515,13 +667,14 @@ def enrich_categories(df: pd.DataFrame) -> pd.DataFrame:
             # alone would put every Marca-less MED article into one shared
             # category and let unrelated articles inherit each other's prices.
             # Those articles stay unplaced (peer inference / Category Review).
-            fill_category = out["CATEGORY"].eq("") & explicit_marca.ne("")
+            fill_category = out["CATEGORY"].eq("") & explicit_marca.ne("") & ~blocked_articles
             out.loc[fill_category, "CATEGORY"] = category[fill_category].map(_format_category)
 
     unknown_mask = out["CATEGORY"].eq("") & article_keys.ne("")
+    infer_mask = unknown_mask & ~blocked_articles
     if unknown_mask.any():
         needed = {"CLCOLORE", "LIVELLOLPZ", "PREZZOLPZ"}
-        if needed.issubset(out.columns):
+        if needed.issubset(out.columns) and infer_mask.any():
             peers = out.loc[~unknown_mask & out["CATEGORY"].ne("")].copy()
             peers["_article"] = article_keys.loc[peers.index]
             peers["_customer"] = peers["_article"].map(
@@ -539,7 +692,7 @@ def enrich_categories(df: pd.DataFrame) -> pd.DataFrame:
                 signature_categories.setdefault((customer, color, level, price), set()).add(category)
 
             unresolved = []
-            missing = out.loc[unknown_mask].copy()
+            missing = out.loc[infer_mask].copy()
             missing["_article"] = article_keys.loc[missing.index]
             missing["_customer"] = missing["_article"].map(
                 lambda article: customers.get(article[:4], "")
@@ -571,12 +724,12 @@ def enrich_categories(df: pd.DataFrame) -> pd.DataFrame:
                         continue
                 unresolved.append(article)
             if unresolved:
-                out["_CATEGORY_REVIEW"] = article_keys.isin(unresolved)
+                out["_CATEGORY_REVIEW"] = article_keys.isin(unresolved) | blocked_articles
             else:
-                out["_CATEGORY_REVIEW"] = False
+                out["_CATEGORY_REVIEW"] = blocked_articles
         else:
             out["_CATEGORY_REVIEW"] = unknown_mask
-    out["CATEGORY"] = out["CATEGORY"].map(_format_category)
+    out["CATEGORY"] = out["CATEGORY"].map(lambda value: _resolve_category(value, aliases))
     return out
 
 
@@ -1154,8 +1307,8 @@ def build_price_lookup(df: pd.DataFrame) -> dict[tuple[str, str], tuple]:
             lookup.setdefault(("__ARTICLE_CATEGORY__", twin), category)
     # Articles with no Listini row at all (never dyed before) still belong to
     # their reference category -- this is the main reason the categories exist.
-    for article, category in _reference_category_map().items():
-        formatted = _format_category(category)
+    for article, category in _effective_article_categories().items():
+        formatted = category
         lookup.setdefault(("__ARTICLE_CATEGORY__", article), formatted)
         twin = ("G" if article[:1] == "C" else "C") + article[1:] if article[:1] in {"C", "G"} else ""
         if twin:

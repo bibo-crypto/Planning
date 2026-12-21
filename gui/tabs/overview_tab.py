@@ -578,6 +578,18 @@ class OverviewTab(ttk.Frame):
             "Overview.DangerBorderCard.TFrame", background="#fff7ed", relief="flat",
             borderwidth=1, bordercolor="#ef4444", lightcolor="#fff7ed", darkcolor="#fff7ed",
         )
+        style.configure(
+            "Overview.CriticalCard.TFrame", background="#fee2e2", relief="solid",
+            borderwidth=1, bordercolor="#ef4444", lightcolor="#fee2e2", darkcolor="#fee2e2",
+        )
+        style.configure(
+            "Overview.CriticalCardTitle.TLabel", background="#fee2e2", foreground="#991b1b",
+            font=("Segoe UI", 10, "bold"),
+        )
+        style.configure(
+            "Overview.CriticalCardValue.TLabel", background="#fee2e2", foreground="#b91c1c",
+            font=("Segoe UI", 20, "bold"),
+        )
 
         toolbar = ttk.Frame(self)
         toolbar.pack(side="top", fill="x", padx=12, pady=(10, 4))
@@ -964,14 +976,15 @@ class OverviewTab(ttk.Frame):
         self._add_card(2, "⚠️ In attesa di filato", str(n_shortage_colors),
                         on_click=lambda: self._open_data_ticket("Colori in attesa di filato", shortage_df, shortage_cols, "colori_filato_mancante.xlsx"))
         check_cols = ["cliente", "codice", "colore", "titolo", "partita", "bagno", "rocche", "days_in_qc", "new_comment"]
-        self._add_card(3, "⚠️ In Q.C", f"{len(check_df):,}", alert=True,
+        self._add_card(3, "⚠️ In Q.C", f"{len(check_df):,}", danger_card=not check_df.empty,
                         on_click=lambda: self._open_data_ticket("In Q.C (tinti, in attesa di controllo qualità / fattura)", check_df, check_cols, "colori_in_qc.xlsx"))
         elvy_cols = ["articolo", "titolo", "codice", "colore", "prezzo", "ordine", "riga", "data",
                      "partita", "rocche", "mc", "comment", "cq", "bagno", "new_comment",
                      "delivery_date", "days_to_delivery"]
         self._add_card(4, "🎨 Elvy: totale colori", f"{elvy_total_colors:,}",
                         on_click=lambda: self._open_data_ticket("Tutti i colori Elvy", elvy_df, elvy_cols, "colori_elvy.xlsx"))
-        self._add_card(5, f"📅 Elvy: entro {DELIVERY_ALERT_DAYS} giorni", f"{elvy_due_colors:,}", alert=elvy_due_colors > 0,
+        self._add_card(5, f"📅 Elvy: entro {DELIVERY_ALERT_DAYS} giorni", f"{elvy_due_colors:,}",
+                        danger_card=elvy_due_colors > 0,
                         on_click=lambda: self._open_data_ticket(f"Elvy: consegna entro {DELIVERY_ALERT_DAYS} giorni", elvy_due_df, elvy_cols, "elvy_entro_giorni.xlsx"))
 
         price_change_df = self._price_change_df()
@@ -979,7 +992,7 @@ class OverviewTab(ttk.Frame):
         price_anomalies_cols = ["cliente", "articolo", "codice", "colore", "prezzo", "prezzo_lisini", "ordine", "riga", "partita_colore", "bagno", "mc", "issue"]
         self._add_card(
             6, "💲 Errori Prezzo — colori", str(price_problem_colors),
-            alert=price_problem_colors > 0,
+            danger_card=price_problem_colors > 0,
             on_click=lambda: self._open_data_ticket(
                 "Errori Prezzo (Situazione Generale)", price_anomalies_df,
                 price_anomalies_cols, "errori_prezzo.xlsx",
@@ -988,17 +1001,16 @@ class OverviewTab(ttk.Frame):
         price_change_cols = ["CLARTICOLO", "CLCOLORE", "CLDESCR", "CATEGORY", "old_price", "new_price", "pct_change", "changed_on", "issue"]
         self._add_card(
             7, "⚠ Price Changes", f"{len(price_change_df):,}",
-            alert=len(price_change_df) > 0, danger=len(price_change_df) > 0,
+            danger_card=not price_change_df.empty,
             on_click=lambda: self._open_data_ticket("Price Changes (Listini)", price_change_df, price_change_cols, "price_changes.xlsx"),
         )
         critical_cols = [
             "cliente", "codice", "colore", "ordine", "riga", "rocche", "delivery_date",
             "days_to_delivery", "fase_produzione", "bagno", "mc", "critical_status",
         ]
-        late_count = int((critical_df["critical_status"] == "LATE").sum()) if not critical_df.empty else 0
         self._add_card(
             8, "🔴 Colori critici", f"{len(critical_df):,}",
-            alert=late_count == 0 and len(critical_df) > 0, danger=late_count > 0,
+            danger_card=not critical_df.empty,
             on_click=lambda: self._open_data_ticket(
                 "Colori critici vicino/scaduti alla consegna",
                 critical_df, critical_cols, "colori_critici_consegna.xlsx",
@@ -1012,9 +1024,7 @@ class OverviewTab(ttk.Frame):
         }
         self._add_card(
             9, "🧶 Filato disponibile", f"{n_available_yarn_colors:,}",
-            alert=n_available_yarn_colors > 0,
-            danger=n_available_yarn_colors > 0,
-            red_border=n_available_yarn_colors > 0,
+            danger_card=n_available_yarn_colors > 0,
             on_click=lambda: self._open_data_ticket(
                 "Filato disponibile per colori in attesa",
                 available_yarn_df, available_yarn_columns, "filato_disponibile.xlsx",
@@ -1271,14 +1281,22 @@ class OverviewTab(ttk.Frame):
         return detect_price_anomalies(base_df, min_pct_change=10.0)
 
     def _add_card(self, col: int, title: str, value: str, alert: bool = False, danger: bool = False,
-                  red_border: bool = False, on_click=None) -> None:
+                  red_border: bool = False, on_click=None, danger_card: bool = False) -> None:
         """Add one dashboard card (title, value, alert/danger styling) at its grid position, five per row; clicking it runs on_click."""
         card_style = (
-            "Overview.DangerBorderCard.TFrame" if red_border
+            "Overview.CriticalCard.TFrame" if danger_card
+            else "Overview.DangerBorderCard.TFrame" if red_border
             else "Overview.AlertCard.TFrame" if alert else "Overview.Card.TFrame"
         )
-        title_style = "Overview.AlertCardTitle.TLabel" if alert else "Overview.CardTitle.TLabel"
-        value_style = "Overview.DangerCardValue.TLabel" if danger else ("Overview.AlertCardValue.TLabel" if alert else "Overview.CardValue.TLabel")
+        title_style = (
+            "Overview.CriticalCardTitle.TLabel" if danger_card
+            else "Overview.AlertCardTitle.TLabel" if alert else "Overview.CardTitle.TLabel"
+        )
+        value_style = (
+            "Overview.CriticalCardValue.TLabel" if danger_card
+            else "Overview.DangerCardValue.TLabel" if danger
+            else "Overview.AlertCardValue.TLabel" if alert else "Overview.CardValue.TLabel"
+        )
         card = ttk.Frame(self._cards_frame, style=card_style, padding=(14, 12))
         grid_row = col // 5
         item_in_row = col % 5

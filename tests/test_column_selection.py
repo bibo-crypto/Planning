@@ -32,8 +32,14 @@ def _template(path):
 
 def test_storage_roundtrip_reset_and_never_empty():
     assert cs.load_hidden("ordine_med") == {}
-    cs.save_hidden("ordine_med", {"Prezzi": ["COLORE"], "Ordine da creare": []})
-    assert cs.load_hidden("ordine_med") == {"Prezzi": frozenset({"COLORE"})}
+    cs.save_hidden(
+        "ordine_med",
+        {"Prezzi": ["COLORE"], "Ordine da creare": []},
+        empty={"Ordine da creare": ["ARTICOLO"]},
+    )
+    saved = cs.load_hidden("ordine_med")
+    assert saved["Prezzi"] == frozenset({"COLORE"})
+    assert saved["Ordine da creare"].empty == ("ARTICOLO",)
     cs.reset("ordine_med")
     assert cs.load_hidden("ordine_med") == {}
     assert cs.visible_positions(["a", "b"], {"a", "b"}) == [0, 1]   # all hidden -> keep all
@@ -76,6 +82,24 @@ def test_med_workbook_and_prezzi_drop_hidden_columns(tmp_path):
 def test_order_is_applied_and_unknown_labels_follow():
     choice = cs.SheetChoice({"b"}, ["d", "c", "a"])
     assert cs.visible_positions(["a", "b", "c", "d", "e"], choice) == [3, 2, 0, 4]
+
+
+def test_empty_choice_keeps_the_header_and_blanks_the_value():
+    choice = cs.SheetChoice(empty=("Q.TA",))
+    values = cs.blank_empty_values(["C130", 72], ["ARTICOLO", "Q.TA"], choice)
+    assert values == ["C130", None]
+
+
+def test_price_workbook_empty_choice_keeps_header_and_blanks_values(tmp_path):
+    from exporters.prezzi_workbook import PREZZI_HEADERS, write_prezzi_workbook
+
+    output = tmp_path / "empty_price_column.xlsx"
+    choice = cs.SheetChoice(empty=("COLORE",))
+    write_prezzi_workbook(output, [list(range(len(PREZZI_HEADERS)))], hidden_columns=choice)
+    worksheet = openpyxl.load_workbook(output).active
+    headers = [cell.value for cell in worksheet[1]]
+    column = headers.index("COLORE") + 1
+    assert worksheet.cell(row=2, column=column).value is None
 
 
 def test_excel_follows_the_dragged_order(tmp_path):
@@ -121,4 +145,22 @@ def test_picker_dialog_saves_unticked_columns_and_order(monkeypatch):
     saved = cs.load_hidden("biglietti_med")["MED"]
     assert saved == frozenset({"Bagno"}) and saved.order[0] == "Densita` (360-390)"
     assert asked and "Bagno" in asked[0]                      # the Word-ticket warning was shown
+    root.destroy()
+
+
+def test_order_picker_saves_empty_and_remove_states_and_is_resizable():
+    tk = pytest.importorskip("tkinter")
+    from gui.column_picker import EMPTY, REMOVE, open_column_picker
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    dialog = open_column_picker(root, "ordine_elvy")
+    assert tuple(map(int, dialog.resizable())) == (1, 1)
+    dialog.set_state("Purchase Orders", "POD No", EMPTY)
+    dialog.set_state("Purchase Orders", "Article No", REMOVE)
+    dialog._save()
+    saved = cs.load_hidden("ordine_elvy")["Purchase Orders"]
+    assert saved.empty == ("POD No",)
+    assert "Article No" in saved
     root.destroy()

@@ -148,6 +148,7 @@ from exporters.biglietti.shared_workbook import (  # noqa: F401
     append_create_excel,
     deduplicate_create_excel,
     delete_pg_x_row,
+    delete_shared_dispo,
     delete_shared_rows,
     delete_shipped_shared_rows,
     load_create_excel_records,

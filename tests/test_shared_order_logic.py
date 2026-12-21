@@ -279,3 +279,19 @@ def test_delete_confirmation_lists_at_most_eight_batches():
     assert title == "Delete PG-X Rows" and text == "Delete 3 selected PG-X row(s)?\n\nPartita Col: 1, 2, 3"
     _title, text = logic.delete_confirmation("Orders", [str(n) for n in range(12)])
     assert text.endswith("Partita Col: 0, 1, 2, 3, 4, 5, 6, 7...") and "12 selected" in text
+
+
+def test_dispo_choices_group_rows_by_the_parent_dispo_across_sheets():
+    datasets = {
+        "Orders": [
+            _record(random.Random(1), dispo="D-0005-001"),
+            _record(random.Random(2), dispo="D-0005-002"),
+            _record(random.Random(3), dispo="D-0006-001"),
+        ],
+        "PG-X": [_record(random.Random(4), dispo="D-0005-003")],
+    }
+
+    assert logic.dispo_choices(datasets) == [
+        ("D-0005 (3 row(s))", "5", 3),
+        ("D-0006 (1 row(s))", "6", 1),
+    ]

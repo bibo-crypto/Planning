@@ -360,6 +360,100 @@ def test_overview_no_longer_shows_the_ritardo_consegna_ticket(start_app):
     assert not any("Ritardo Consegna" in str(label) for label in labels)
 
 
+def test_critical_colors_card_is_red_when_populated_and_normal_when_empty(start_app):
+    app, errors, _shown = start_app()
+    assert errors == []
+    overview = app._overview_tab
+    situation = app._situazione_tab
+    today = pd.Timestamp.now().normalize()
+    situation.current_df = pd.DataFrame([{
+        "cliente": "MED", "codice": "R01", "colore": "RED", "ordine": "100", "riga": "1",
+        "rocche": 12, "consegna": today + pd.Timedelta(days=1), "delivery_date": "",
+        "new_comment": "in production", "data_uscita": "", "cq": "OO", "bagno": "B1", "mc": "3301",
+    }])
+    overview.refresh(force=True)
+
+    def critical_card():
+        return next(
+            card for card in overview._cards_frame.winfo_children()
+            if any(isinstance(child, ttk.Label) and child.cget("text") == "🔴 Colori critici"
+                   for child in card.winfo_children())
+        )
+
+    card = critical_card()
+    style = ttk.Style(app)
+    assert card.winfo_children()[1].cget("text") == "1"
+    assert card.cget("style") == "Overview.CriticalCard.TFrame"
+    assert style.lookup("Overview.CriticalCard.TFrame", "background") == "#fee2e2"
+    assert style.lookup("Overview.CriticalCardTitle.TLabel", "background") == "#fee2e2"
+    assert style.lookup("Overview.CriticalCardValue.TLabel", "background") == "#fee2e2"
+
+    situation.current_df = pd.DataFrame()
+    overview.refresh(force=True)
+    card = critical_card()
+    assert card.winfo_children()[1].cget("text") == "0"
+    assert card.cget("style") == "Overview.Card.TFrame"
+
+
+def test_other_overview_alert_cards_follow_the_same_red_when_populated_rule(start_app, monkeypatch):
+    app, errors, _shown = start_app()
+    assert errors == []
+    overview = app._overview_tab
+    situation = app._situazione_tab
+    today = pd.Timestamp.now().normalize()
+    situation.current_df = pd.DataFrame([{
+        "cliente": "ELVY", "articolo": "A1", "titolo": "Cotton", "codice": "C1", "colore": "RED",
+        "partita": "P1", "ordine": "O1", "riga": 1, "rocche": 4,
+        "consegna": today + pd.Timedelta(days=1), "delivery_date": today + pd.Timedelta(days=1),
+        "new_comment": "in production", "data_uscita": "", "cq": "OO", "bagno": "B1", "mc": "3301",
+        "comment": "PG-X: waiting", "raw_yarn_match": "A1 / L1",
+    }])
+    monkeypatch.setattr(
+        overview_tab.business_logic, "build_qc_queue",
+        lambda *_args: pd.DataFrame([{"colore": "RED"}]),
+    )
+    monkeypatch.setattr(
+        overview_tab, "price_error_card",
+        lambda _df: (pd.DataFrame([{"colore": "RED"}]), 1),
+    )
+    monkeypatch.setattr(
+        overview, "_price_change_df",
+        lambda: pd.DataFrame([{"CLARTICOLO": "A1"}]),
+        raising=False,
+    )
+    overview.refresh(force=True)
+
+    alert_titles = {
+        "⚠️ In Q.C", f"📅 Elvy: entro {overview_tab.DELIVERY_ALERT_DAYS} giorni",
+        "💲 Errori Prezzo — colori", "⚠ Price Changes", "🧶 Filato disponibile",
+    }
+
+    def card_for(title):
+        return next(
+            card for card in overview._cards_frame.winfo_children()
+            if any(isinstance(child, ttk.Label) and child.cget("text") == title
+                   for child in card.winfo_children())
+        )
+
+    for title in alert_titles:
+        assert card_for(title).cget("style") == "Overview.CriticalCard.TFrame"
+
+    situation.current_df = pd.DataFrame()
+    monkeypatch.setattr(
+        overview_tab.business_logic, "build_qc_queue",
+        lambda *_args: pd.DataFrame(),
+    )
+    monkeypatch.setattr(
+        overview_tab, "price_error_card",
+        lambda _df: (pd.DataFrame(), 0),
+    )
+    monkeypatch.setattr(overview, "_price_change_df", lambda: pd.DataFrame(), raising=False)
+    overview.refresh(force=True)
+
+    for title in alert_titles:
+        assert card_for(title).cget("style") == "Overview.Card.TFrame"
+
+
 def test_available_yarn_ticket_is_on_overview_with_situazione_column_order(start_app):
     app, errors, _shown = start_app()
     assert errors == []
@@ -382,11 +476,10 @@ def test_available_yarn_ticket_is_on_overview_with_situazione_column_order(start
     )
     labels = [child.cget("text") for child in card.winfo_children() if isinstance(child, ttk.Label)]
     assert labels[1] == "1"
-    assert card.cget("style") == "Overview.DangerBorderCard.TFrame"
+    assert card.cget("style") == "Overview.CriticalCard.TFrame"
     style = ttk.Style(app)
-    assert style.lookup("Overview.DangerBorderCard.TFrame", "bordercolor") == "#ef4444"
-    assert style.lookup("Overview.DangerBorderCard.TFrame", "relief") == "flat"
-    assert style.lookup("Overview.DangerBorderCard.TFrame", "darkcolor") == "#fff7ed"
+    assert style.lookup("Overview.CriticalCard.TFrame", "bordercolor") == "#ef4444"
+    assert style.lookup("Overview.CriticalCard.TFrame", "background") == "#fee2e2"
     before = {str(child) for child in overview.winfo_children() if isinstance(child, tk.Toplevel)}
     card.event_generate("<Button-1>")
     app.update()

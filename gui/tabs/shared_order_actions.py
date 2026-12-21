@@ -12,6 +12,7 @@ from utility.utils import keep_window_on_top, bind_escape_to_close
 from .biglietti_exports import (
     RawYarnMatch,
     _filato_rows,
+    delete_shared_dispo,
     delete_shared_rows,
     delete_shipped_shared_rows,
     export_filato_full,
@@ -276,6 +277,53 @@ class SharedOrdersActionsMixin:
             messagebox.showerror("PG-X Error", str(exc), parent=window)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _delete_dispo_in_background(self, window, dispo_number, expected_count, datasets, refresh_records, rebuild):
+        """Permanently remove every row for one Dispo from both shared-workbook sheets."""
+        if getattr(self, "_pg_x_action_running", False) or getattr(self, "_delete_shipped_running", False):
+            return messagebox.showwarning(
+                "Action in Progress", "Wait for the current shared-workbook action to finish.", parent=window,
+            )
+        path = self.shared_excel_path
+        if not path or not path.is_file():
+            return messagebox.showwarning("Missing Shared Excel", "Select the shared Excel file first.", parent=window)
+        self._pg_x_action_running = True
+
+        def release_flag():
+            self._pg_x_action_running = False
+
+        def worker():
+            try:
+                deleted = delete_shared_dispo(path, dispo_number, expected_count)
+                new_datasets = {
+                    "Orders": load_create_excel_records(path, sheet_name="Orders"),
+                    "PG-X": load_create_excel_records(path, sheet_name="PG-X"),
+                }
+                post_to_ui(
+                    self, lambda: finish(deleted, new_datasets),
+                    on_dropped=release_flag, retry_for=RESULT_RETRY_SECONDS,
+                )
+            except Exception as exc:
+                post_to_ui(
+                    self, lambda exc=exc: fail(exc),
+                    on_dropped=release_flag, retry_for=RESULT_RETRY_SECONDS,
+                )
+
+        def finish(deleted, new_datasets):
+            self._pg_x_action_running = False
+            refresh_records(new_datasets)
+            rebuild()
+            messagebox.showinfo(
+                "Delete Dispo", f"Dispo deleted permanently. {deleted} row(s) removed.",
+                parent=window,
+            )
+
+        def fail(exc):
+            self._pg_x_action_running = False
+            messagebox.showerror("Delete Dispo Error", str(exc), parent=window)
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _delete_shipped_colors(
         self, window, sheet_name, record_by_iid, sheet_by_iid,
         datasets, refresh_records, rebuild,
@@ -287,7 +335,7 @@ class SharedOrdersActionsMixin:
         matching rows of the sheet on a worker thread, asks for confirmation with the
         count, deletes them and refreshes the window.
         """
-        if getattr(self, "_delete_shipped_running", False):
+        if getattr(self, "_delete_shipped_running", False) or getattr(self, "_pg_x_action_running", False):
             return
         uscita_path = source_path("uscita", existing_only=True)
         if not uscita_path:

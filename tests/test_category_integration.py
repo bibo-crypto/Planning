@@ -42,6 +42,7 @@ def category_env(tmp_path, monkeypatch):
     from utility import notifications, prezzi_cache, prezzi_db, source_manager
 
     monkeypatch.setattr(prezzi, "_CATEGORY_OVERRIDES_PATH", tmp_path / "settings" / "prezzi_category_overrides.json")
+    monkeypatch.setattr(prezzi, "_CATEGORY_ALIASES_PATH", tmp_path / "settings" / "prezzi_category_aliases.json")
     monkeypatch.setattr(prezzi_db, "DB_PATH", tmp_path / "orders.sqlite3")
     monkeypatch.setattr(prezzi, "_PREZZI_CACHE", {})
     monkeypatch.setattr(notifications, "_PATH", tmp_path / "settings" / "notifications.json")
@@ -104,6 +105,59 @@ def test_category_sources_fingerprint_changes_with_assignments(category_env):
 
     assert assigned != before
     assert prezzi.category_sources_fingerprint() != assigned
+
+
+def test_category_merge_applies_to_reference_and_manual_assignments(category_env):
+    prezzi.save_category_override("C010766S", "MED- MICROTENCEL RITORTO")
+    reference_before = prezzi._REFERENCE_MAP_PATH.read_text(encoding="utf-8")
+
+    prezzi.rename_category("MED- MICROTENCEL-UNICO", "MED-Microtencel")
+    prezzi.rename_category("MED- MICROTENCEL RITORTO", "MED-Microtencel")
+
+    assert prezzi.category_for_article("C010714S") == "MED-Microtencel"
+    assert prezzi.category_for_article("C010766S") == "MED-Microtencel"
+    assert "MED-Microtencel" in prezzi.known_categories()
+    assert not any("microtencel" in name.casefold() and name != "MED-Microtencel"
+                   for name in prezzi.known_categories())
+    assert prezzi._REFERENCE_MAP_PATH.read_text(encoding="utf-8") == reference_before
+    backups = list(prezzi._CATEGORY_ALIASES_PATH.parent.glob("prezzi_category_aliases_*.bak"))
+    assert len(backups) == 2
+    assert any(path.read_text(encoding="utf-8") == "{}" for path in backups)
+
+
+def test_deleted_category_does_not_fall_back_to_its_old_price(category_env, monkeypatch):
+    reference_map = category_env / "category-map.json"
+    reference_map.write_text(
+        '{"MED-Cottone": ["C010003S"], "MED-Lino": ["C010032S"]}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(prezzi, "_REFERENCE_MAP_PATH", reference_map)
+    prezzi._load_reference_category_map.cache_clear()
+    try:
+        frame = pd.DataFrame([
+            {"CLARTICOLO": "C010003S", "CLCOLORE": "00101", "LIVELLOLPZ": 1, "PREZZOLPZ": 4.0},
+            {"CLARTICOLO": "C010032S", "CLCOLORE": "00101", "LIVELLOLPZ": 1, "PREZZOLPZ": 4.0},
+        ])
+
+        prezzi.delete_category("MED-Cottone")
+        enriched = prezzi.enrich_categories(frame)
+        removed = enriched.loc[enriched["CLARTICOLO"] == "C010003S"].iloc[0]
+        lookup = prezzi.build_price_lookup(enriched)
+
+        assert removed["CATEGORY"] == ""
+        assert removed["_CATEGORY_REVIEW"]
+        assert not any(key[0] == "__ARTICLE_CATEGORY__" and key[1] == "C010003S" for key in lookup)
+        assert ("__CATEGORY__", "00101", "med-cottone") not in lookup
+    finally:
+        prezzi._load_reference_category_map.cache_clear()
+
+
+def test_category_alias_fingerprint_changes_and_cycles_are_rejected(category_env):
+    before = prezzi.category_sources_fingerprint()
+    prezzi.rename_category("MED-Cottone", "MED-Cotton")
+    assert prezzi.category_sources_fingerprint() != before
+    with pytest.raises(ValueError):
+        prezzi.rename_category("MED-Cotton", "MED-Cottone")
 
 
 # ---------------------------------------------------------------- dropdown

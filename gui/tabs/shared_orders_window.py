@@ -12,8 +12,8 @@ from utility.excel_io import safe_save_workbook
 from utility.master_data import finished_articolo_for, raw_articolo_for
 from utility.utils import bind_escape_to_close, keep_window_on_top
 from .shared_order_logic import (
-    ORDER_TABLE_COLUMNS, delete_confirmation, describe_availability, normal_partita, normalize_article,
-    order_row_values, partita_choice_sort_key, partita_sort_key,
+    ORDER_TABLE_COLUMNS, delete_confirmation, describe_availability, dispo_choices, normal_partita,
+    normalize_article, order_row_values, partita_choice_sort_key, partita_sort_key,
 )
 from .biglietti_exports import (
     deduplicate_create_excel,
@@ -289,7 +289,8 @@ class SharedOrdersWindowMixin:
 
         Two tabs (Orders, PG-X) share one table with search, selection, row editing,
         Partita GG assignment, upload, automatic match, shipped-colour deletion and the
-        Biglietti printing buttons; the inner functions below are the window's handlers.
+        Biglietti printing buttons. Delete Dispo is a workbook-wide action spanning
+        both sheets; the inner functions below are the window's handlers.
         """
 
         window = tk.Toplevel(self)
@@ -692,7 +693,7 @@ class SharedOrdersWindowMixin:
         actions.columnconfigure(0, weight=1)
         button_bar = ttk.Frame(actions)
         button_bar.grid(row=0, column=0, sticky="ew")
-        for col in range(7):
+        for col in range(6):
             button_bar.columnconfigure(col, weight=1)
         ttk.Label(actions, text="Click Print to select tickets. Use Ctrl/Shift-click to select multiple rows for Delete.").grid(row=1, column=0, sticky="w", pady=(5, 0))
         def pg_x_action(action):
@@ -701,6 +702,10 @@ class SharedOrdersWindowMixin:
             Delete (both sheets) supports Ctrl/Shift multi-selection.  Sending to Orders
             remains one row at a time because it can need a raw-yarn warning.
             """
+            if getattr(self, "_pg_x_action_running", False) or getattr(self, "_delete_shipped_running", False):
+                return messagebox.showwarning(
+                    "Action in Progress", "Wait for the current shared-workbook action to finish.", parent=window,
+                )
             if action == "move" and current_sheet["name"] != "PG-X":
                 return messagebox.showwarning("PG-X Only", "This action is available only on the PG-X page.", parent=window)
             selection = tree.selection()
@@ -730,23 +735,75 @@ class SharedOrdersWindowMixin:
                 window, action, partita_col, current_sheet["name"], datasets, refresh_records, rebuild,
             )
 
+        def open_delete_dispo_dialog():
+            if getattr(self, "_pg_x_action_running", False) or getattr(self, "_delete_shipped_running", False):
+                return messagebox.showwarning(
+                    "Action in Progress", "Wait for the current shared-workbook action to finish.", parent=window,
+                )
+            choices = dispo_choices(datasets)
+            if not choices:
+                return messagebox.showinfo("Delete Dispo", "There are no Dispos in the shared workbook.", parent=window)
+
+            dialog = tk.Toplevel(window)
+            bind_escape_to_close(dialog)
+            keep_window_on_top(dialog)
+            dialog.title("Delete Dispo")
+            dialog.transient(window)
+            dialog.resizable(False, False)
+            dialog.grab_set()
+            body = ttk.Frame(dialog, padding=12)
+            body.pack(fill="both", expand=True)
+            ttk.Label(body, text="Select a Dispo to delete:").grid(row=0, column=0, sticky="w")
+            labels = [label for label, _key, _count in choices]
+            choice_by_label = {label: (key, count) for label, key, count in choices}
+            selected_dispo = tk.StringVar(master=dialog, value=labels[0])
+            ttk.Combobox(
+                body, textvariable=selected_dispo, values=labels, state="readonly", width=28,
+            ).grid(row=0, column=1, padx=(8, 8), sticky="ew")
+
+            def confirm_delete_dispo():
+                selection = choice_by_label.get(selected_dispo.get())
+                if selection is None:
+                    return messagebox.showwarning("Delete Dispo", "Select a Dispo first.", parent=dialog)
+                dispo_key, row_count = selection
+                if not messagebox.askokcancel(
+                    "Permanent Delete Dispo",
+                    f"Dispo {selected_dispo.get().split(' (', 1)[0]} and its {row_count} row(s) "
+                    "will be permanently deleted from the active Orders and PG-X sheets. "
+                    "An archived copy is retained in order history.\n\nThis cannot be undone in the workbook. Continue?",
+                    parent=dialog,
+                ):
+                    return
+                dialog.destroy()
+                self._delete_dispo_in_background(
+                    window, dispo_key, row_count, datasets, refresh_records, rebuild,
+                )
+
+            ttk.Button(
+                body, text="Delete Selected Dispo", command=confirm_delete_dispo,
+            ).grid(row=0, column=2, sticky="e")
+            body.columnconfigure(1, weight=1)
+
         ttk.Button(button_bar, text="Send to Orders", command=lambda: pg_x_action("move"), width=16).grid(row=0, column=0, padx=3, sticky="ew")
         ttk.Button(button_bar, text="Delete", command=lambda: pg_x_action("delete"), width=12).grid(row=0, column=1, padx=3, sticky="ew")
+        ttk.Button(
+            button_bar, text="Delete Dispo", command=open_delete_dispo_dialog, width=14,
+        ).grid(row=0, column=2, padx=3, sticky="ew")
         ttk.Button(
             button_bar, text="Delete Shipped Colors", style="Danger.TButton", width=18,
             command=lambda: self._delete_shipped_colors(
                 window, current_sheet["name"], record_by_iid, sheet_by_iid,
                 datasets, refresh_records, rebuild,
             ),
-        ).grid(row=0, column=2, padx=3, sticky="ew")
+        ).grid(row=0, column=3, padx=3, sticky="ew")
         ttk.Button(
             button_bar, text="🖨 Print Assigned PG-X", width=19,
             command=lambda: self._print_assigned_pgx(window, current_sheet["name"], record_by_iid, sheet_by_iid),
-        ).grid(row=0, column=3, padx=3, sticky="ew")
+        ).grid(row=0, column=4, padx=3, sticky="ew")
         ttk.Button(
             button_bar, text="🖨 Print Selected Biglietti", width=21,
             command=lambda: self._print_selected_shared(
                 window, selected, record_by_iid,
                 move_assigned_pg_x=current_sheet["name"] == "PG-X",
             ),
-        ).grid(row=0, column=4, padx=3, sticky="ew")
+        ).grid(row=0, column=5, padx=3, sticky="ew")

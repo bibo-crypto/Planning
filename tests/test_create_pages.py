@@ -151,6 +151,11 @@ def test_the_page_has_one_tab_per_customer_and_a_separate_shared_orders_page(pag
     assert page.tab.shared_excel_label is page.tab._show_orders_page.path_label
 
 
+def test_page_canvas_uses_the_theme_background(page):
+    expected = ttk.Style(page.root).lookup("TFrame", "background") or page.tab.cget("background")
+    assert page.tab._canvas.cget("background") == expected
+
+
 def test_every_page_shows_the_folder_and_the_status(page, tmp_path):
     """The Filato folder row exists on all three pages, and so does the status line."""
     folder = tmp_path / "filato"
@@ -207,13 +212,14 @@ class _SyncThread:
 
 
 def test_a_conversion_runs_for_one_customer_and_reports_back(page, dump, tmp_path, monkeypatch):
-    from tests.test_biglietti_source import LINES, _data_biglietti, _data_rows, _wincoint
+    from tests.test_biglietti_data_only import ROWS, _data_biglietti
 
     monkeypatch.setattr("gui.tabs.biglietti_tab.threading.Thread", _SyncThread)
-    elvy_lines = [line for line in LINES if line[0] == 3009]      # the Biglietti page reads Data Biglietti + Wincoint
-    inputs = (_data_biglietti(tmp_path / "Data Biglietti.xlsx", _data_rows(elvy_lines)), _wincoint(tmp_path / "Wincoint.xlsx", elvy_lines))
-    monkeypatch.setattr(page.tab, "_input_files", lambda: inputs)
-    page.tab.template_path = _template(tmp_path / "Biglietti.docx")
+    monkeypatch.setattr("utility.master_data.PATH", tmp_path / "master_data.json")
+    # the Biglietti page reads Data Biglietti ALONE: the ELVY row is told from its Articolo (C130...) in Master Data
+    data_biglietti = _data_biglietti(tmp_path / "Data Biglietti.xlsx", [ROWS[2]])
+    monkeypatch.setattr(page.tab, "_input_file", lambda: data_biglietti)
+    page.tab.template_paths["elvy"] = _template(tmp_path / "Biglietti.docx")
     page.tab.elvy_output_dir = tmp_path / "elvy_out"
     page.tab.elvy_output_dir.mkdir()
     page.tab._set_shared_excel(tmp_path / "Show Orders.xlsx")          # a new workbook: not created yet
@@ -227,3 +233,57 @@ def test_a_conversion_runs_for_one_customer_and_reports_back(page, dump, tmp_pat
     assert len(list((tmp_path / "elvy_out").glob("*.xlsx"))) == 1
     assert (tmp_path / "Show Orders.xlsx").is_file()
     assert all(button._state == "normal" for button in page.tab._convert_buttons)
+
+
+def _all_widgets(widget):
+    yield widget
+    for child in widget.winfo_children():
+        yield from _all_widgets(child)
+
+
+def test_the_biglietti_pages_have_no_wincoint_button(page):
+    """Data Biglietti is the only input: no widget of the three customer pages offers a Wincoint file."""
+    texts = [str(w.cget("text")) for w in _all_widgets(page.tab) if "text" in w.keys()]
+    assert not any("wincoint" in text.lower() for text in texts)
+    assert not hasattr(page.tab, "_input_files")
+
+
+def test_the_biglietti_input_group_is_data_biglietti_only():
+    from utility import source_hub
+    assert source_hub.PAGE_SOURCES["biglietti_inputs"] == ["data_biglietti"]
+
+
+def _button_texts(widget):
+    """Text of every button and label of a page; the app's buttons are RoundedButton (text kept in ``_text``)."""
+    found = []
+    for w in _all_widgets(widget):
+        if hasattr(w, "_text") and hasattr(w, "_command"):
+            found.append((str(w._text), w))
+        elif "text" in w.keys():
+            found.append((str(w.cget("text")), w))
+    return found
+
+
+def test_every_customer_page_has_a_biglietto_button_and_no_shared_template_or_kamal_checkbox(page):
+    entries = _button_texts(page.tab)
+    texts = [t for t, _w in entries]
+    buttons = [w for t, w in entries if "Biglietto…" in t and hasattr(w, "_command")]
+    assert len(buttons) == 3                                                     # one per customer page
+    assert not any("Select Forma Biglietti" in t or "Ticket template" in t for t in texts)
+    assert not any("Hide Rocche" in t for t in texts)
+    assert not any("Columns…" in t for t in texts)                               # replaced by the Biglietto window
+    assert {"elvy", "med", "el_kamal"} == set(page.tab._template_labels)
+
+
+def test_the_biglietto_button_opens_the_window_of_its_own_customer(page, tmp_path):
+    from gui.biglietto_settings import BigliettoSettings
+    buttons = [w for t, w in _button_texts(page.tab) if "Biglietto…" in t and hasattr(w, "_command")]
+    opened = []
+    for button in buttons:
+        before = {w for w in _all_widgets(page.tab.winfo_toplevel()) if isinstance(w, BigliettoSettings)}
+        button._command()
+        windows = {w for w in _all_widgets(page.tab.winfo_toplevel()) if isinstance(w, BigliettoSettings)} - before
+        opened += [w.kind for w in windows]
+        for w in windows:
+            w.destroy()
+    assert sorted(opened) == ["el_kamal", "elvy", "med"]

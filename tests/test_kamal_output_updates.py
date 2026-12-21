@@ -49,22 +49,32 @@ def test_kamal_kg_converts_erp_tenths_without_touching_decimal_values():
     assert _kamal_kg("52,5") == 52.5
 
 
-def test_kamal_workbook_can_hide_rocche_and_kg(tmp_path):
+def _kamal_row(path, **kwargs):
+    ws = openpyxl.load_workbook(path, data_only=True)["EL_KAMAL"]
+    header = [cell.value for cell in ws[1]]
+    return header, {header[i]: ws.cell(row=2, column=i + 1).value for i in range(len(header))}
+
+
+def test_kamal_workbook_can_keep_rocche_and_kg_empty_or_show_them_or_remove_them(tmp_path):
+    from utility.column_selection import SheetChoice
+
     path = tmp_path / "kamal.xlsx"
     record = _record()
     record.vmm22 = 49.25
-    export_workbook(path, [record], [], customer="EL_KAMAL", hide_kamal_quantities=True)
-    ws = openpyxl.load_workbook(path, data_only=True)["EL_KAMAL"]
-    header = [cell.value for cell in ws[1]]
-    row = {header[i]: ws.cell(row=2, column=i + 1).value for i in range(len(header))}
-    assert row["Rocche"] is None and row["KG"] is None
+    # kept EMPTY: the headers stay, the cells are blank
+    export_workbook(path, [record], [], customer="EL_KAMAL", hidden_columns={"EL_KAMAL": SheetChoice(empty=("Rocche", "KG"))})
+    header, row = _kamal_row(path)
+    assert row["Rocche"] is None and row["KG"] is None and "Rocche" in header
     assert "VMM22" not in row                       # EL KAMAL has no VMM22 column
 
-    export_workbook(path, [record], [], customer="EL_KAMAL", hide_kamal_quantities=False)
-    ws = openpyxl.load_workbook(path, data_only=True)["EL_KAMAL"]
-    header = [cell.value for cell in ws[1]]
-    row = {header[i]: ws.cell(row=2, column=i + 1).value for i in range(len(header))}
-    assert row["Rocche"] == 56 and row["KG"] == 52.5
+    # nothing chosen: the values are written
+    export_workbook(path, [record], [], customer="EL_KAMAL")
+    assert _kamal_row(path)[1]["Rocche"] == 56 and _kamal_row(path)[1]["KG"] == 52.5
+
+    # REMOVED: the columns are gone
+    export_workbook(path, [record], [], customer="EL_KAMAL", hidden_columns={"EL_KAMAL": SheetChoice(("Rocche", "KG"))})
+    header, row = _kamal_row(path)
+    assert "Rocche" not in header and "KG" not in header and row["Articolo"] == record.article
 
 
 def test_erp_and_filato_exports_do_not_leave_previous_workbooks(tmp_path):

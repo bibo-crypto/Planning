@@ -12,7 +12,7 @@ from typing import Any
 import openpyxl
 
 from calculate.raw_batch import MED_CODE, is_blank_raw, is_customer_lot
-from exporters.biglietti.fields import _clean, _key, _number, _polmoni_segment
+from exporters.biglietti.fields import _clean, _dispo_number, _key, _number, _polmoni_segment
 from exporters.biglietti.loaders import ELVY_CODE, _get, _read_sheet_rows
 from exporters.biglietti.records import OrderRecord
 from exporters.biglietti.workbook_io import _serialized_workbook_write, style_sheet
@@ -751,3 +751,69 @@ def delete_shared_rows(path: Path, partita_cols, sheet_name: str) -> int:
 def delete_shipped_shared_rows(path: Path, partita_cols, sheet_name: str) -> int:
     """Delete rows in one shared-workbook sheet whose Partita Col shipped."""
     return _delete_shared_rows(path, partita_cols, sheet_name, "shipped/invoiced")
+
+
+@_serialized_workbook_write
+def delete_shared_dispo(path: Path, dispo_number: str, expected_count: int | None = None) -> int:
+    """Delete every row for one Dispo from Orders and PG-X, archiving it first."""
+    from openpyxl import load_workbook
+
+    wanted = _dispo_number(dispo_number)
+    if not wanted:
+        raise ValueError("A Dispo number is required.")
+
+    wb = load_workbook(path)
+    try:
+        orders_sheet = "Orders" if "Orders" in wb.sheetnames else wb.active.title
+        sheet_names = list(dict.fromkeys(
+            name for name in (orders_sheet, "PG-X") if name in wb.sheetnames
+        ))
+        if not sheet_names:
+            raise ValueError("The shared Excel has no Orders or PG-X sheet.")
+
+        matches_by_sheet = []
+        for sheet_name in sheet_names:
+            ws = wb[sheet_name]
+            headers = [_clean(cell.value) for cell in ws[1]]
+            dispo_col = next(
+                (index + 1 for index, header in enumerate(headers)
+                 if _key(header) in {_key("Dispo/Riga"), _key("Dispo")}),
+                None,
+            )
+            partita_col = next(
+                (index + 1 for index, header in enumerate(headers)
+                 if _key(header) == _key("Partita Col")),
+                None,
+            )
+            if not dispo_col:
+                raise ValueError(f"The '{sheet_name}' sheet has no Dispo/Riga column.")
+            if not partita_col:
+                raise ValueError(f"The '{sheet_name}' sheet has no Partita Col column.")
+            row_indices = [
+                row_index for row_index in range(2, ws.max_row + 1)
+                if _dispo_number(ws.cell(row=row_index, column=dispo_col).value) == wanted
+            ]
+            if row_indices:
+                matches_by_sheet.append((sheet_name, ws, headers, partita_col, row_indices))
+
+        total = sum(len(item[4]) for item in matches_by_sheet)
+        if not total:
+            raise ValueError(f"Dispo '{dispo_number}' was not found in the shared Excel.")
+        if expected_count is not None and total != expected_count:
+            raise ValueError(
+                f"The workbook changed since the Dispo list was loaded: "
+                f"expected {expected_count} row(s), found {total}. Reopen Show Orders and try again."
+            )
+
+        for sheet_name, ws, headers, partita_col, row_indices in matches_by_sheet:
+            _record_history_before_delete(
+                path, sheet_name, ws, headers, partita_col, row_indices, "deleted",
+            )
+        for _sheet_name, ws, _headers, _partita_col, row_indices in matches_by_sheet:
+            for row_index in reversed(row_indices):
+                ws.delete_rows(row_index, 1)
+            style_sheet(ws, date_columns=("Consegna", "Delivery Date"))
+        safe_save_workbook(wb, path)
+        return total
+    finally:
+        wb.close()

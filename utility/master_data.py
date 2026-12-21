@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from typing import Any
 
 from utility.utils import APP_DATA_DIR
@@ -34,6 +35,15 @@ DEFAULTS = {
     # PG-X dialog) needs this table checked first, before falling back to
     # the plain C->G rule. One row per Delave Articolo actually seen.
     "delave_map": [],
+    # Which customer an Articolo belongs to, by the start of the Articolo (Biglietti reads the customer of every Data
+    # Biglietti row from here).  "Articolo" holds one or more prefixes separated by commas ("C010, C011"): an Articolo
+    # that starts with one of them is that customer's.  Edit it in Master Data > Articolo -> Cliente.
+    "articolo_clients": [
+        {"articolo": "C010, C011", "cliente": "MED", "codice_cliente": "3004"},
+        {"articolo": "C13", "cliente": "ELVY", "codice_cliente": "3009"},
+        {"articolo": "C17", "cliente": "EL KAMAL", "codice_cliente": "3019"},
+        {"articolo": "C15", "cliente": "SHARABATI", "codice_cliente": "3017"},
+    ],
 }
 
 
@@ -76,6 +86,46 @@ def validate_machine(item: dict[str, Any], existing: list[dict[str, Any]], editi
             if str(other.get(field, "")).strip() == str(values[field]):
                 return f"{label} {values[field]} is already used by another machine."
     return None
+
+
+def articolo_prefixes(cell: Any) -> list[str]:
+    """The prefixes written in the Articolo cell of an Articolo -> Cliente row: 'C010, C011' -> ['C010', 'C011']."""
+    return [part.strip().upper() for part in re.split(r"[,;\s]+", str(cell or "")) if part.strip()]
+
+
+def validate_articolo_client(item: dict[str, Any], existing: list[dict[str, Any]], editing_index: int | None = None) -> str | None:
+    """Error text for an Articolo -> Cliente row that must not be saved, else None."""
+    prefixes = articolo_prefixes(item.get("articolo"))
+    if not prefixes:
+        return "Articolo is required (one or more starts of an Articolo, e.g. C010, C011)."
+    if not str(item.get("cliente", "")).strip():
+        return "Cliente is required."
+    code = str(item.get("codice_cliente", "")).strip()
+    if not code.isdigit():
+        return "Codice Cliente must be the customer's ERP code (digits only), e.g. 3004."
+    for index, other in enumerate(existing):
+        if index == editing_index:
+            continue
+        clash = set(prefixes) & set(articolo_prefixes(other.get("articolo")))
+        if clash:
+            return f"{', '.join(sorted(clash))} already belongs to {other.get('cliente', '')} ({other.get('codice_cliente', '')})."
+    return None
+
+
+def customer_for_articolo(articolo: str) -> dict[str, str] | None:
+    """The customer of *articolo* by Master Data > Articolo -> Cliente: ``{"cliente", "codice_cliente", "prefix"}``.
+
+    The longest matching prefix wins; None when no row matches (the caller decides what an unknown Articolo means)."""
+    value = str(articolo or "").strip().upper()
+    if not value:
+        return None
+    best: tuple[int, dict[str, str]] | None = None
+    for row in load().get("articolo_clients", []):
+        for prefix in articolo_prefixes(row.get("articolo")):
+            if value.startswith(prefix) and (best is None or len(prefix) > best[0]):
+                best = (len(prefix), {"cliente": str(row.get("cliente", "")).strip(),
+                                      "codice_cliente": str(row.get("codice_cliente", "")).strip(), "prefix": prefix})
+    return best[1] if best else None
 
 
 _delave_maps_cache: dict[str, dict[str, str]] = {}

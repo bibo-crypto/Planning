@@ -5,6 +5,7 @@ from unittest.mock import patch
 import openpyxl
 from openpyxl.styles.numbers import is_date_format
 import pytest
+from exporters import master_formats
 
 from calculate.bagno import is_valid_first_bagno, parse_first_bagno, sequence_bagno
 
@@ -110,6 +111,22 @@ def test_elvy_workbook_sheet_gets_the_same_bagno(tmp_path):
     assert [ws.cell(row=r, column=col).value for r in (2, 3)] in (["", "T1200"], [None, "T1200"])
 
 
+def test_elvy_empty_column_keeps_header_and_blanks_values(tmp_path):
+    from exporters.excel_exporter import ExcelExporter
+    from utility.column_selection import SheetChoice
+
+    row = _order_row("200", 20)
+    row.article_no = "C130027S"
+    output = tmp_path / "empty_column.xlsx"
+    choice = SheetChoice(empty=("Article No",))
+    ExcelExporter([row], output, hidden_columns={"Purchase Orders": choice}).export()
+
+    worksheet = openpyxl.load_workbook(output)["Purchase Orders"]
+    headers = [cell.value for cell in worksheet[1]]
+    column = headers.index("Article No") + 1
+    assert worksheet.cell(row=2, column=column).value is None
+
+
 def test_elvy_invalid_first_bagno_is_rejected():
     from pipelines.ordini_elvy import build_ordini_elvy_rows
 
@@ -121,6 +138,22 @@ def test_elvy_invalid_first_bagno_is_rejected():
 def _kamal(coloredfm, kg, colore="", reply="98"):
     from pipelines.ordine_kamal import OrdineKamalRow
     return OrdineKamalRow(coloredfm=coloredfm, peso_kg=kg, colore_name=colore, articolo_delta="C1700001")
+
+
+def test_kamal_empty_column_keeps_header_and_blanks_values(tmp_path):
+    from exporters.kamal_excel_exporter import KamalExcelExporter
+    from parsers.kamal_parser import KamalOrderRow
+    from utility.column_selection import SheetChoice
+
+    row = KamalOrderRow(reply_no="98", order_date="2026/07/20", coloredfm="11", peso_kg=10)
+    output = tmp_path / "kamal_empty_column.xlsx"
+    choice = SheetChoice(empty=("Reply No",))
+    KamalExcelExporter([row], output, hidden_columns={"Kamal Order": choice}).export()
+
+    worksheet = openpyxl.load_workbook(output)["Kamal Order"]
+    headers = [cell.value for cell in worksheet[1]]
+    column = headers.index("Reply No") + 1
+    assert worksheet.cell(row=2, column=column).value is None
 
 
 def test_kamal_bagno_one_bath_per_colour_even_when_rows_are_apart():
@@ -220,6 +253,23 @@ def _med_record(**kw):
     )
     base.update(kw)
     return OrdineMedRow(**base)
+
+
+def test_med_empty_column_keeps_header_and_blanks_values(tmp_path):
+    from pipelines.ordine_med import ORDINE_DA_CREARE_HEADERS, export_ordine_med_workbook
+    from utility.column_selection import SheetChoice
+
+    output = tmp_path / "med_empty_column.xlsx"
+    empty_label = ORDINE_DA_CREARE_HEADERS[0]
+    choice = SheetChoice(empty=(empty_label,))
+    export_ordine_med_workbook(
+        output, [_med_record()], [], hidden_columns={"Ordine da creare": choice},
+    )
+
+    worksheet = openpyxl.load_workbook(output)["Ordine da creare"]
+    headers = [cell.value for cell in worksheet[1]]
+    column = headers.index(empty_label) + 1
+    assert worksheet.cell(row=2, column=column).value is None
 
 
 def test_med_erp_sheet_columns_have_real_types(tmp_path):
@@ -347,7 +397,7 @@ def test_kamal_tab_conversion_uses_sqlite_stock_and_lotti_and_first_bagno(root, 
     bagno = [erp.cell(row=r, column=header.index("BAGNO PREPOSTO") + 1).value for r in (2, 3)]
     assert all("PG-888" in c for c in comment)          # matched by Lotto from the SQLite snapshot
     assert [b or "" for b in bagno] == ["", "T1200"]
-    assert (filato_dir / "Filato x Tinturia.xlsx").is_file()
+    assert (filato_dir / master_formats.FILATO_FILE_NAME).is_file()
 
 
 # ------------------------------------------------ oversized colour groups are split

@@ -82,6 +82,21 @@ def test_non_price_list_customers_do_not_compare_order_prices_to_category_fallba
     assert any(entry[2] == "Color price differs from Prezzi" and entry[6] == "P2" for entry in additions)
 
 
+def test_the_001_placeholder_is_notified_for_every_customer_but_a_missing_listini_price_only_for_med_and_elvy(monkeypatch):
+    import exporters.biglietti_exporter as biglietti_exporter
+    from gui.tabs.situazione_refresh import SituationRefreshMixin
+
+    monkeypatch.setattr(biglietti_exporter, "prezzo_match_for", lambda *_args: (5.0, True, "MED-Cottone", 66))   # category fallback
+    frame = pd.DataFrame([
+        {"cliente": "OTHER", "articolo": "A1", "codice": "1", "partita": "P1", "prezzo": "0.01"},
+        {"cliente": "MED", "articolo": "A2", "codice": "2", "partita": "P2", "prezzo": "0.01"},
+    ])
+    _, pending = SituationRefreshMixin._recompute_prezzo_densita_for_frame(SimpleNamespace(), frame, price_lookup={})
+    suspicious = {entry[6] for entry in pending if entry[0] == "add" and entry[2] == "Prezzo Ord. sospetto (0.01)"}
+    assert suspicious == {"P1", "P2"}
+    assert not any(entry[0] == "add" and entry[2] == "Prezzo Listini mancante" for entry in pending)
+
+
 def test_price_refresh_resolves_old_missing_listini_alerts_for_other_customers(store):
     from gui.tabs.situazione_refresh import SituationRefreshMixin
 

@@ -45,6 +45,7 @@ update_pg_x_row = lazy_call("exporters.biglietti_exporter", "update_pg_x_row")
 update_order_row = lazy_call("exporters.biglietti_exporter", "update_order_row")
 move_pg_x_to_orders = lazy_call("exporters.biglietti_exporter", "move_pg_x_to_orders")
 delete_pg_x_row = lazy_call("exporters.biglietti_exporter", "delete_pg_x_row")
+delete_shared_dispo = lazy_call("exporters.biglietti_exporter", "delete_shared_dispo")
 delete_shared_rows = lazy_call("exporters.biglietti_exporter", "delete_shared_rows")
 delete_shipped_shared_rows = lazy_call(
     "exporters.biglietti_exporter", "delete_shipped_shared_rows"

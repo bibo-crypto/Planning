@@ -70,6 +70,7 @@ class MasterDataTab(ttk.Frame):
                 ttk.Label(page, text=f"The {label} page could not be loaded. See the log for details.",
                           foreground="#b91c1c").pack(padx=16, pady=16, anchor="w")
         self._build_category_review(book)
+        self._build_category_management(book)
         self.bind("<Map>", lambda _event: self._refresh_category_review())
 
     def _refresh(self, key):
@@ -170,6 +171,117 @@ class MasterDataTab(ttk.Frame):
         ).grid(row=6, column=0, sticky="w", pady=(8, 0))
         book.add(frame, text="Category Review")
 
+    def _build_category_management(self, book):
+        frame = ttk.Frame(book, padding=8)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
+        ttk.Label(
+            frame,
+            text=(
+                "Rename a category or merge it into another one. Removing a category leaves its "
+                "articles unassigned; they will not inherit prices from that category."
+            ),
+            wraplength=760,
+            justify="left",
+        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+
+        self._category_tree = ttk.Treeview(
+            frame, columns=("category", "articles"), show="headings", selectmode="browse", height=12,
+        )
+        self._category_tree.heading("category", text="Category")
+        self._category_tree.column("category", width=360, anchor="w")
+        self._category_tree.heading("articles", text="Articles")
+        self._category_tree.column("articles", width=90, anchor="center")
+        self._category_tree.grid(row=1, column=0, columnspan=3, sticky="nsew")
+        category_scroll = ttk.Scrollbar(frame, orient="vertical", command=self._category_tree.yview)
+        category_scroll.grid(row=1, column=3, sticky="ns")
+        self._category_tree.configure(yscrollcommand=category_scroll.set)
+
+        controls = ttk.Frame(frame)
+        controls.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        ttk.Label(controls, text="Rename / merge selected category into:").pack(side="left")
+        self._category_target = ttk.Combobox(controls, width=38)
+        self._category_target.pack(side="left", padx=6)
+        ttk.Button(
+            controls, text="Apply", command=self._rename_or_merge_category,
+        ).pack(side="left", padx=(0, 5))
+        ttk.Button(
+            controls, text="Delete category", command=self._delete_category,
+        ).pack(side="left")
+        ttk.Button(
+            controls, text="Refresh", command=self._refresh_category_management,
+        ).pack(side="right")
+        book.add(frame, text="Categories")
+        self._refresh_category_management()
+
+    def _refresh_category_management(self):
+        if not hasattr(self, "_category_tree"):
+            return
+        self._category_tree.delete(*self._category_tree.get_children())
+        df = getattr(self._prezzi_tab, "prezzi_df", None)
+        counts = prezzi_logic.category_article_counts(df)
+        names = prezzi_logic.known_categories(df)
+        for name in names:
+            self._category_tree.insert(
+                "", "end", iid=name, values=(name, counts.get(name, 0)),
+            )
+        self._category_target.configure(values=names)
+
+    def _rename_or_merge_category(self):
+        selected = self._category_tree.selection()
+        if not selected:
+            messagebox.showinfo("Categories", "Select a category first.", parent=self)
+            return
+        source = selected[0]
+        target = self._category_target.get().strip()
+        if not target:
+            messagebox.showwarning("Categories", "Enter or choose a destination category.", parent=self)
+            return
+        df = getattr(self._prezzi_tab, "prezzi_df", None)
+        count = prezzi_logic.category_article_counts(df).get(source, 0)
+        action = "merge" if target.casefold() in {
+            name.casefold() for name in prezzi_logic.known_categories(df)
+        } else "rename"
+        if not messagebox.askyesno(
+            "Confirm category change",
+            f"{action.title()} '{source}' into '{target}'?\n\n"
+            f"This changes the category for {count} known article(s) and may change category-based prices.",
+            parent=self,
+        ):
+            return
+        try:
+            prezzi_logic.rename_category(source, target)
+        except (OSError, ValueError) as exc:
+            logger.exception("Categories: couldn't rename or merge %r", source)
+            messagebox.showerror("Categories", f"Couldn't change the category:\n{exc}", parent=self)
+            return
+        self._apply_category_change()
+
+    def _delete_category(self):
+        selected = self._category_tree.selection()
+        if not selected:
+            messagebox.showinfo("Categories", "Select a category first.", parent=self)
+            return
+        category = selected[0]
+        count = prezzi_logic.category_article_counts(
+            getattr(self._prezzi_tab, "prezzi_df", None)
+        ).get(category, 0)
+        if not messagebox.askyesno(
+            "Delete category",
+            f"Remove '{category}'?\n\n"
+            f"{count} known article(s) will be left without this category. "
+            "They may need review and will no longer inherit this category's prices.",
+            parent=self,
+        ):
+            return
+        try:
+            prezzi_logic.delete_category(category)
+        except (OSError, ValueError) as exc:
+            logger.exception("Categories: couldn't delete %r", category)
+            messagebox.showerror("Categories", f"Couldn't delete the category:\n{exc}", parent=self)
+            return
+        self._apply_category_change()
+
     def _refresh_category_review(self):
         """Refill the review table with the articles whose category is still undecided (article, description, customer, colours, suggestion, evidence) from the loaded Listini."""
         if not hasattr(self, "_review_tree"):
@@ -197,6 +309,7 @@ class MasterDataTab(ttk.Frame):
         self._override_tree.delete(*self._override_tree.get_children())
         for article, category in sorted(prezzi_logic.load_category_overrides().items()):
             self._override_tree.insert("", "end", iid=article, values=[article, category])
+        self._refresh_category_management()
 
     def _on_review_select(self, _event=None):
         selected = self._review_tree.selection()
@@ -252,6 +365,8 @@ class MasterDataTab(ttk.Frame):
         self._apply_category_change()
 
     def _apply_category_change(self):
+        self._refresh_category_management()
+        self._refresh_category_review()
         self._on_data_changed()
         if self._prezzi_tab is not None:
             self._prezzi_tab.reapply_categories(on_done=self._refresh_category_review)

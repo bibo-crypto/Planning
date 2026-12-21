@@ -51,6 +51,7 @@ def test_master_data_shows_pages_contributed_by_the_application(root, isolated_m
 
     labels = _tab_labels(tab.book)
     assert "Data Elvy" in labels
+    assert "Categories" in labels
     assert labels.index("Data Elvy") < labels.index("Category Review")     # with the data pages, not after the review tool
     assert built == [tab.extra_page_frames["Data Elvy"]]
     assert labels[:len(tab.SCHEMAS)] == list(tab.SCHEMAS)                  # the existing pages are untouched

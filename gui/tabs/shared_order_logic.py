@@ -7,11 +7,12 @@ they could only be exercised by opening the whole window.  They are moved here u
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
 from calculate.raw_batch import is_assigned_raw
-from exporters.biglietti.fields import requested_lotto_for
+from exporters.biglietti.fields import _dispo_number, requested_lotto_for
 from utility.master_data import raw_articolo_for
 
 # The Excel columns of the table (after the "Print" tick-box), in display order.
@@ -106,6 +107,28 @@ def normalize_article(value) -> str:
     """Upper-case article; a raw-yarn "G..." article is shown as its finished "C..." article."""
     article = str(value or "").strip().upper()
     return "C" + article[1:] if article.startswith("G") else article
+
+
+def dispo_choices(datasets) -> list[tuple[str, str, int]]:
+    """Return unique Dispos as (display label, normalized key, row count), across both sheets."""
+    grouped: dict[str, list] = {}
+    for records in datasets.values():
+        for record in records:
+            value = str(record.dispo or "").strip()
+            key = _dispo_number(value)
+            if not key:
+                continue
+            match = re.match(r"(?i)(D-0*\d+)", value)
+            label = match.group(1).upper() if match else value
+            item = grouped.setdefault(key, [label, 0])
+            item[1] += 1
+    return [
+        (f"{label} ({count} row(s))", key, count)
+        for key, (label, count) in sorted(
+            grouped.items(),
+            key=lambda item: (0, int(item[0])) if item[0].isdigit() else (1, item[0].casefold()),
+        )
+    ]
 
 
 @dataclass(frozen=True)
