@@ -1,8 +1,8 @@
 # tests — FAILURE
 
-- commit: `7ccbed8` on `main` — Apply latest Claude changes
-- run: https://github.com/bibo-crypto/Planning/actions/runs/50898610654
-- event: push   |   report written: 2026-12-21 21:05 UTC
+- commit: `720ee43` on `main` — feat(claude-on-main-7ccbed8, biglietto-settings, overview): 16 added,…
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51175686716
+- event: push   |   report written: 2026-12-22 21:35 UTC
 
 ## Jobs
 
