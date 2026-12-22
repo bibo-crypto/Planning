@@ -455,12 +455,12 @@ def _finished_articolo_to_raw(articolo) -> str | None:
 def compute_raw_yarn_matches(df: pd.DataFrame, magazino_summary: pd.DataFrame,
                               lotti_summary: pd.DataFrame | None = None) -> pd.Series:
     """
-    For every row whose Comment marks a yarn shortage ("PG-X..."), check
-    whether Magazino Filato already has raw yarn for it. Returns a Series
-    aligned to df.index: "Articolo / Partita" where a batch was found and
-    has enough quantity, "" otherwise. Works across every client in df --
-    the raw-yarn Articolo comes from each row's own Articolo (C -> G), not
-    from a hardcoded client name.
+    For every row marked "Filato" in New Comm. or whose Comment starts with
+    "PG-X", check whether Magazino Filato already has raw yarn for it. Returns
+    a Series aligned to df.index: "Articolo / Partita" where a batch was
+    found and has enough quantity, "" otherwise. Works across every client
+    in df -- the raw-yarn Articolo comes from each row's own Articolo (C -> G),
+    not from a hardcoded client name.
 
     Priority, per the two ways "PG-X" shows up:
       1. "PG-X(807346)" -- the number in parens is a Lotto (Kamal's own
@@ -477,11 +477,15 @@ def compute_raw_yarn_matches(df: pd.DataFrame, magazino_summary: pd.DataFrame,
     same physical yarn.
     """
     result = pd.Series([""] * len(df), index=df.index, dtype=object)
-    if df.empty or "comment" not in df.columns:
+    if df.empty or not {"comment", "new_comment"}.intersection(df.columns):
         return result
 
-    comment = df["comment"].fillna("").astype(str)
-    is_shortage = comment.str.upper().str.startswith("PG-X")
+    comment = df.get("comment", pd.Series("", index=df.index)).fillna("").astype(str)
+    new_comment = df.get("new_comment", pd.Series("", index=df.index)).fillna("").astype(str)
+    is_shortage = (
+        comment.str.upper().str.startswith("PG-X")
+        | new_comment.str.strip().str.casefold().eq("filato")
+    )
     if not is_shortage.any():
         return result
 
@@ -789,7 +793,8 @@ def build_machine_schedule(situation_df, copertura_df, today=None) -> pd.DataFra
 def completed_bagno_keys(copertura_df, now=None) -> set:
     """Bagno keys whose dyeing has finished: every recorded ``batch_end`` is valid and at or before *now*.
 
-    Timestamps are normalized to UTC; timezone-naive source values are explicitly interpreted as UTC.
+    Timestamps use the same local-time interpretation as the Machine Timeline: naive values from
+    Excel are already local, while timezone-aware values are converted to local time before comparison.
     If a Bagno occurs more than once, its latest valid end controls visibility, so it counts as finished
     only after all of its recorded batches have finished.  Missing/invalid end times mean completion is
     unknown, so that Bagno is NOT reported as finished.
@@ -798,25 +803,29 @@ def completed_bagno_keys(copertura_df, now=None) -> set:
         return set()
     if "batch_end" not in copertura_df.columns:
         return set()
-    # Always compare against UTC. A naive injected timestamp is treated as UTC
-    # for deterministic tests; the real clock must be requested as UTC directly.
-    current = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
-    current = current.tz_localize("UTC") if current.tzinfo is None else current.tz_convert("UTC")
-    ends = copertura_df[["bagno", "batch_end"]].copy()
-    ends["_bagno_key"] = ends["bagno"].map(bagno_key)
-    def _as_utc(value):
+    current = pd.Timestamp.now() if now is None else pd.Timestamp(now)
+
+    def _as_local(value):
         try:
             parsed = pd.Timestamp(value)
         except (TypeError, ValueError):
             return pd.NaT
         if pd.isna(parsed):
             return pd.NaT
-        return parsed.tz_localize("UTC") if parsed.tzinfo is None else parsed.tz_convert("UTC")
+        if parsed.tzinfo is not None:
+            return pd.Timestamp(
+                parsed.to_pydatetime().astimezone().replace(tzinfo=None)
+            )
+        return parsed
+
+    current = _as_local(current)
+    ends = copertura_df[["bagno", "batch_end"]].copy()
+    ends["_bagno_key"] = ends["bagno"].map(bagno_key)
 
     # Parse one value at a time: a single Series-wide ``to_datetime`` call can
     # turn valid rows into NaT when Excel-derived values mix ISO formats and
     # timezone-aware strings.
-    ends["_batch_end"] = ends["batch_end"].map(_as_utc)
+    ends["_batch_end"] = ends["batch_end"].map(_as_local)
     grouped = ends.groupby("_bagno_key")["_batch_end"].agg(
         total="size",
         valid="count",

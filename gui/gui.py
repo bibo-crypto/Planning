@@ -820,10 +820,6 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         log_tab = ttk.Frame(notebook)
         notebook.add(log_tab, text="Log")
         self._build_log_area(log_tab)
-        ttk.Button(
-            notification_bar, text="Open Log",
-            command=lambda: notebook.select(log_tab),
-        ).grid(row=0, column=4, padx=3)
 
         # Now that Magazino Filato exists, let Situazione auto-fill its
         # "Filato Disponibile" column from it.

@@ -17,7 +17,6 @@ from calculate import situazione
 from gui.tabs import overview_tab
 from gui.tabs.machine_timeline_tab import MachineTimelineTab
 from gui.tabs.overview_tab import OverviewTab
-from gui.tabs.situazione_tab import COLUMN_SPEC
 from tests import test_startup_pages as startup
 
 start_app = startup.start_app                    # the real-application fixture of the startup tests
@@ -101,6 +100,18 @@ def test_completed_bagno_keys_keeps_the_rules_of_the_active_schedule():
     assert situazione.completed_bagno_keys(cop, NOW) == {"200"}      # 100 has an unknown end, 300 ends in the future
     assert situazione.completed_bagno_keys(None, NOW) == set()
     assert situazione.completed_bagno_keys(cop.drop(columns="batch_end"), NOW) == set()
+
+
+def test_completed_bagno_keys_uses_local_time_like_the_machine_timeline():
+    offset = datetime.now().astimezone().utcoffset() or timedelta(0)
+    if offset == timedelta(0):
+        pytest.skip("UTC has no local/UTC offset to distinguish naive Excel timestamps")
+    local_now = datetime.now().replace(microsecond=0)
+    offset_delta = abs(offset) / 2
+    batch_end = local_now - offset_delta if offset > timedelta(0) else local_now + offset_delta
+    cop = pd.DataFrame({"bagno": ["100"], "batch_end": [batch_end]})
+
+    assert ("100" in situazione.completed_bagno_keys(cop)) is (offset > timedelta(0))
 
 
 # ------------------------------------------------------------------ machine state: no "finished"
@@ -277,6 +288,7 @@ def test_timeline_legend_and_labels_no_longer_talk_about_finished_machines(start
 def _qc_sit():
     return pd.DataFrame({
         "bagno": ["1", "2", "3", "4", "5", "6"],
+        "partita": ["P1", "P2", "P3", "P4", "P5", "P6"],
         "cliente": ["A"] * 6, "codice": [f"T{i}" for i in range(6)], "colore": [f"C{i}" for i in range(6)],
         "cq": ["OO", "OO", "OO", "OO", "OO", "PC"],
         "new_comment": ["C.Q", "C.Q", "IN MACC.", "IN MACC.", "Spedita", "C.Q"],
@@ -405,7 +417,7 @@ def test_other_overview_alert_cards_follow_the_same_red_when_populated_rule(star
         "cliente": "ELVY", "articolo": "A1", "titolo": "Cotton", "codice": "C1", "colore": "RED",
         "partita": "P1", "ordine": "O1", "riga": 1, "rocche": 4,
         "consegna": today + pd.Timedelta(days=1), "delivery_date": today + pd.Timedelta(days=1),
-        "new_comment": "in production", "data_uscita": "", "cq": "OO", "bagno": "B1", "mc": "3301",
+        "new_comment": "Filato", "data_uscita": "", "cq": "OO", "bagno": "B1", "mc": "3301",
         "comment": "PG-X: waiting", "raw_yarn_match": "A1 / L1",
     }])
     monkeypatch.setattr(
@@ -425,7 +437,7 @@ def test_other_overview_alert_cards_follow_the_same_red_when_populated_rule(star
 
     alert_titles = {
         "⚠️ In Q.C", f"📅 Elvy: entro {overview_tab.DELIVERY_ALERT_DAYS} giorni",
-        "💲 Errori Prezzo — colori", "⚠ Price Changes", "🧶 Filato disponibile",
+        "💲 Errori Prezzo — colori", "⚠ Price Changes",
     }
 
     def card_for(title):
@@ -454,32 +466,136 @@ def test_other_overview_alert_cards_follow_the_same_red_when_populated_rule(star
         assert card_for(title).cget("style") == "Overview.Card.TFrame"
 
 
-def test_available_yarn_ticket_is_on_overview_with_situazione_column_order(start_app):
+def test_dyeing_ticket_matches_running_and_queued_bagni_after_the_timeline_red_line():
+    situation = pd.DataFrame([
+        {"bagno": "S940", "new_comment": "IN MACC."},
+        {"bagno": "S941", "new_comment": "PROD.21/11/2026"},
+        {"bagno": "S942", "new_comment": ""},
+        {"bagno": "S943", "new_comment": "PROD.22/12/2026", "cq": "OO", "data_uscita": ""},
+        {"bagno": "S944", "new_comment": "C.Q"},
+    ])
+    copertura = _cop([
+        ("0940", "3304", NOW - timedelta(hours=1), NOW + timedelta(hours=1)),
+        ("S941", "3304", NOW + timedelta(hours=2), NOW + timedelta(hours=3)),
+        ("S942", "3304", NOW + timedelta(hours=4), NOW + timedelta(hours=5)),
+        ("S943", "3304", NOW - timedelta(hours=4), NOW - timedelta(hours=2)),
+        ("S944", "3304", NOW + timedelta(hours=6), NOW + timedelta(hours=7)),
+    ])
+    blocks = mt.build_blocks(situation, copertura, now=NOW)
+    ticket = overview_tab.build_dyeing_ticket_frame(situation, blocks)
+    timeline_status = {
+        situazione.bagno_key(row.bagno): row.status
+        for row in blocks.itertuples(index=False)
+    }
+
+    assert ticket["bagno"].tolist() == ["S940", "S941", "S942"]
+    assert timeline_status["940"] == "running"
+    assert timeline_status["941"] == "queued"
+    normal_rows = ticket[ticket["new_comment"] != "Check"]
+    assert {
+        situazione.bagno_key(bagno) for bagno in normal_rows["bagno"]
+    } == {"940", "941"}
+    assert all(
+        timeline_status[situazione.bagno_key(row.bagno)] in {"running", "queued"}
+        for row in normal_rows.itertuples(index=False)
+    )
+    assert ticket.set_index("bagno").loc["S942", "new_comment"] == "Check"
+    completed = situazione.completed_bagno_keys(copertura, NOW)
+    qc_queue = situazione.build_qc_queue(situation, completed)
+    assert "S943" not in set(ticket["bagno"])
+    assert "S943" in set(qc_queue["bagno"])
+
+
+def test_overview_tickets_partition_each_partita_by_its_current_status():
+    situation = pd.DataFrame([
+        {"partita": "ready-old", "new_comment": "quality complete", "cq": "AA",
+         "data_qualita": "2026-11-15", "data_uscita": ""},
+        {"partita": "ready-new", "new_comment": "pronto da spedire", "cq": "AA",
+         "data_qualita": "2026-11-19", "data_uscita": ""},
+        {"partita": "ready-pgx", "new_comment": "pronto da spedire", "cq": "AA",
+         "comment": "PG-X-old", "data_qualita": "2026-11-19", "data_uscita": ""},
+        {"partita": "filato", "new_comment": "Filato", "comment": "PG-X"},
+        {"partita": "qc-text", "new_comment": "C.Q", "cq": "OO", "data_uscita": ""},
+        {"partita": "qc-machine", "new_comment": "PROD.20/11/2026", "cq": "OO",
+         "bagno": "T100", "data_uscita": ""},
+        {"partita": "dyeing-queued", "new_comment": "PROD.25/11/2026", "bagno": "T101"},
+        {"partita": "blank", "new_comment": ""},
+        {"partita": "unclassified", "new_comment": "Manual follow-up"},
+    ])
+    copertura = _cop([
+        ("T100", "3304", NOW - timedelta(hours=2), NOW - timedelta(hours=1)),
+        ("T101", "3304", NOW + timedelta(hours=1), NOW + timedelta(hours=3)),
+    ])
+
+    ready, filato, qc, dyeing = overview_tab.build_overview_partita_tickets(
+        situation, copertura, now=NOW
+    )
+    tickets = [ready, filato, qc, dyeing]
+    partite = [set(frame["partita"]) for frame in tickets]
+
+    assert partite == [
+        {"ready-old", "ready-new", "ready-pgx"},
+        {"filato"},
+        {"qc-text", "qc-machine"},
+        {"dyeing-queued", "blank", "unclassified"},
+    ]
+    assert sum(overview_tab._partita_count(frame) for frame in tickets) == len(situation)
+    assert set.union(*partite) == set(situation["partita"])
+    assert all(
+        not (partite[left] & partite[right])
+        for left in range(len(partite))
+        for right in range(left + 1, len(partite))
+    )
+    assert dyeing.set_index("partita").loc["blank", "new_comment"] == "Check"
+    assert dyeing.set_index("partita").loc["unclassified", "new_comment"] == "Check"
+
+
+def test_da_tingere_ticket_marks_missing_status_rows_red(start_app):
     app, errors, _shown = start_app()
     assert errors == []
     overview = app._overview_tab
+    now = datetime.now()
     app._situazione_tab.current_df = pd.DataFrame([
-        {
-            "cliente": "MED", "articolo": "A1", "titolo": "Cotton",
-            "codice": "C1", "colore": "RED", "partita": "P1", "ordine": "O1",
-            "riga": 1, "comment": "PG-X: waiting", "raw_yarn_match": "A1 / L1",
-        },
-        {"cliente": "MED", "colore": "BLUE", "comment": "PG-X: waiting", "raw_yarn_match": ""},
-        {"cliente": "MED", "colore": "GREEN", "comment": "ready", "raw_yarn_match": "A3 / L3"},
+        {"cliente": "MED", "partita": "P940", "bagno": "S940", "new_comment": "IN MACC."},
+        {"cliente": "MED", "partita": "P941", "bagno": "S941", "new_comment": ""},
+        {"cliente": "MED", "partita": "P942", "bagno": "S942", "new_comment": "PROD.22/12/2026",
+         "cq": "OO", "data_uscita": ""},
+    ])
+    app._situazione_tab.loaded_frames["copertura"] = _cop([
+        ("S940", "3304", now - timedelta(hours=1), now + timedelta(hours=1)),
+        ("S941", "3304", now + timedelta(hours=2), now + timedelta(hours=3)),
+        ("S942", "3304", now - timedelta(hours=4), now - timedelta(hours=2)),
     ])
     overview.refresh(force=True)
 
-    card = next(
+    total_card = next(
         card for card in overview._cards_frame.winfo_children()
-        if any(isinstance(child, ttk.Label) and child.cget("text") == "🧶 Filato disponibile"
+        if any(isinstance(child, ttk.Label)
+               and child.cget("text") == "📋 Totale partite"
                for child in card.winfo_children())
     )
-    labels = [child.cget("text") for child in card.winfo_children() if isinstance(child, ttk.Label)]
-    assert labels[1] == "1"
-    assert card.cget("style") == "Overview.CriticalCard.TFrame"
-    style = ttk.Style(app)
-    assert style.lookup("Overview.CriticalCard.TFrame", "bordercolor") == "#ef4444"
-    assert style.lookup("Overview.CriticalCard.TFrame", "background") == "#fee2e2"
+    assert total_card.winfo_children()[1].cget("text") == "3"
+    card = next(
+        card for card in overview._cards_frame.winfo_children()
+        if any(isinstance(child, ttk.Label)
+               and child.cget("text") == "🎨 Da Tingere"
+               for child in card.winfo_children())
+    )
+    elvy_card = next(
+        card for card in overview._cards_frame.winfo_children()
+        if any(isinstance(child, ttk.Label)
+               and child.cget("text") == "🎨 Elvy: totale colori"
+               for child in card.winfo_children())
+    )
+    assert card.grid_info()["row"] < elvy_card.grid_info()["row"]
+    assert card.grid_info()["column"] == elvy_card.grid_info()["column"]
+    assert card.winfo_children()[1].cget("text") == "2"
+    qc_card = next(
+        card for card in overview._cards_frame.winfo_children()
+        if any(isinstance(child, ttk.Label) and child.cget("text") == "⚠️ In Q.C"
+               for child in card.winfo_children())
+    )
+    assert qc_card.winfo_children()[1].cget("text") == "1"
     before = {str(child) for child in overview.winfo_children() if isinstance(child, tk.Toplevel)}
     card.event_generate("<Button-1>")
     app.update()
@@ -487,26 +603,15 @@ def test_available_yarn_ticket_is_on_overview_with_situazione_column_order(start
         child for child in overview.winfo_children()
         if isinstance(child, tk.Toplevel) and str(child) not in before
     )
+    assert ticket.title() == "Da Tingere"
     tree = _find(ticket, ttk.Treeview)
-    removed_columns = {
-        "prezzo", "prezzo_lisini", "densita", "data", "delivery_date", "consegna",
-        "cq", "tinto", "old_comment", "planedate", "data_qualita", "data_uscita",
-        "custom", "days_in_qc", "ritardo_consegna",
+    assert len(tree.get_children()) == 2
+    rows = {
+        dict(zip(tree["columns"], tree.item(item, "values")))["bagno"]: item
+        for item in tree.get_children()
     }
-    expected_columns = [(key, header) for key, header, _ in COLUMN_SPEC if key not in removed_columns]
-    assert list(tree["columns"]) == [key for key, _ in expected_columns]
-    assert [tree.heading(key, "text") for key, _ in expected_columns] == [header for _, header in expected_columns]
-    values = dict(zip(tree["columns"], tree.item(tree.get_children()[0], "values")))
-    assert values["partita"] == "P1" and values["raw_yarn_match"] == "A1 / L1"
-    assert not removed_columns.intersection(tree["columns"])
+    assert dict(zip(tree["columns"], tree.item(rows["S940"], "values")))["new_comment"] == "IN MACC."
+    assert dict(zip(tree["columns"], tree.item(rows["S941"], "values")))["new_comment"] == "Check"
+    assert tree.item(rows["S941"], "tags") == ("check",)
+    assert tree.tag_configure("check")["background"] == "#fee2e2"
     ticket.destroy()
-
-    app._situazione_tab.current_df = pd.DataFrame()
-    overview.refresh(force=True)
-    zero_card = next(
-        card for card in overview._cards_frame.winfo_children()
-        if any(isinstance(child, ttk.Label) and child.cget("text") == "🧶 Filato disponibile"
-               for child in card.winfo_children())
-    )
-    assert zero_card.winfo_children()[1].cget("text") == "0"
-    assert zero_card.cget("style") == "Overview.Card.TFrame"

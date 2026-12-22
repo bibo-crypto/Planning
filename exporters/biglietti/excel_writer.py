@@ -14,7 +14,7 @@ from exporters.biglietti.enrichment import _filato_rows
 from exporters.biglietti.fields import _number, _polmoni_segment
 from exporters.biglietti.records import OrderRecord
 from exporters.biglietti.workbook_io import style_sheet
-from utility.column_selection import pick_headers, pick_values, visible_positions
+from utility.column_selection import blank_empty_values, pick_headers, pick_values, visible_positions
 from utility.excel_io import safe_save_workbook
 
 COMMON_HEADERS = [
@@ -102,7 +102,6 @@ def export_workbook(
     choice = hidden_columns.get(customer)
     shown = visible_positions(headers, choice)
     shown_headers = pick_headers(headers, choice)
-    blank = set(getattr(choice, "empty", ()) or ())
     ws.append(shown_headers)
     for r in records:
         row = [r.dispo, r.article, r.title, r.formato, r.order_no, r.color_code, r.color_name,
@@ -116,7 +115,7 @@ def export_workbook(
         else:
             row += [r.delivery_date, r.color_tube, r.vmm22, r.prezzo, r.densita]
         values = pick_values(row, shown)
-        ws.append([None if name in blank else value for name, value in zip(shown_headers, values)])
+        ws.append(blank_empty_values(values, shown_headers, choice))
     if include_filato:
         fws = wb.create_sheet("Filato x Tinturia")
         filato_hidden = hidden_columns.get("Filato x Tinturia")

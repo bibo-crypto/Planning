@@ -217,7 +217,13 @@ def _to_datetime(value) -> datetime | None:
     except (TypeError, ValueError):
         pass
     try:
-        return pd.Timestamp(value).to_pydatetime()
+        timestamp = pd.Timestamp(value)
+        converted = timestamp.to_pydatetime()
+        return (
+            converted.astimezone().replace(tzinfo=None)
+            if converted.tzinfo is not None
+            else converted
+        )
     except (TypeError, ValueError):
         return None
 
@@ -245,7 +251,9 @@ def drop_expired(blocks: pd.DataFrame, now: datetime | None = None,
     """
     if blocks is None or blocks.empty:
         return blocks
-    now = now or datetime.now()
+    now = _to_datetime(now) if now is not None else datetime.now()
+    if now is None:
+        now = datetime.now()
     keep = [not block_expired(end, now, retention_days) for end in blocks["end"]]
     if all(keep):
         return blocks
@@ -303,7 +311,9 @@ def build_blocks(situation_df, copertura_df, colors_df=None, now: datetime | Non
     next batch on the machine, but at most ``MAX_ESTIMATED_HOURS`` later; the last
     batch of a machine gets ``default_hours``.
     """
-    now = now or datetime.now()
+    now = _to_datetime(now) if now is not None else datetime.now()
+    if now is None:
+        now = datetime.now()
     empty = pd.DataFrame(columns=BLOCK_COLUMNS)
     if copertura_df is None or getattr(copertura_df, "empty", True):
         return empty

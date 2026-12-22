@@ -143,3 +143,49 @@ def test_the_main_window_no_longer_has_a_top_level_data_elvy_tab_and_passes_it_t
     assert add_calls == []                                  # nothing adds a "Data Elvy" tab to the main notebook
     source = (PROJECT / "gui" / "gui.py").read_text(encoding="utf-8")
     assert 'extra_pages=[("Data Elvy", self._build_elvy_tab)]' in source
+
+
+# ---------------------------------------------------------------- Master Data > Categories
+@pytest.fixture
+def category_page(root, isolated_master_data, tmp_path, monkeypatch):
+    import pandas as pd
+    from calculate import prezzi
+    from gui.tabs.master_data_tab import MasterDataTab
+
+    monkeypatch.setattr(prezzi, "_CATEGORY_OVERRIDES_PATH", tmp_path / "overrides.json")
+    monkeypatch.setattr(prezzi, "_CATEGORY_ALIASES_PATH", tmp_path / "aliases.json")
+    prezzi._load_reference_category_map.cache_clear()
+    frame = pd.DataFrame([
+        {"CLARTICOLO": "C010003S", "CLCOLORE": "00101", "LIVELLOLPZ": 1, "PREZZOLPZ": 4.0, "CATEGORY": "MED-Cottone"},
+        {"CLARTICOLO": "C010032S", "CLCOLORE": "00101", "LIVELLOLPZ": 1, "PREZZOLPZ": 4.8, "CATEGORY": "MED-Lino"},
+    ])
+    tab = MasterDataTab(root)
+    tab._prezzi_tab = type("P", (), {"prezzi_df": frame, "reapply_categories": lambda self, on_done=None: on_done and on_done()})()
+    tab._refresh_category_management()
+    yield tab
+    prezzi._load_reference_category_map.cache_clear()
+
+
+def test_the_categories_page_warns_about_a_merge_that_prices_a_colour_differently(category_page, monkeypatch):
+    from gui.tabs import master_data_tab as mdt
+    asked = []
+    monkeypatch.setattr(mdt.messagebox, "askyesno", lambda title, message, **kw: asked.append(message) or False)
+    category_page._category_tree.selection_set("MED-Lino")
+    category_page._category_target.set("MED-Cottone")
+    category_page._rename_or_merge_category()
+    assert asked and "WARNING" in asked[0] and "colour 101" in asked[0]
+    assert category_page._category_changes.get_children() == ()              # declined: nothing was changed
+
+
+def test_the_categories_page_lists_a_change_and_undoes_it(category_page, monkeypatch):
+    from gui.tabs import master_data_tab as mdt
+    monkeypatch.setattr(mdt.messagebox, "askyesno", lambda *a, **k: True)
+    category_page._category_tree.selection_set("MED-Lino")
+    category_page._category_target.set("MED-Linen")
+    category_page._rename_or_merge_category()
+    shown = [category_page._category_changes.item(i)["values"] for i in category_page._category_changes.get_children()]
+    assert shown == [["MED-Lino", "MED-Linen"]]
+    category_page._category_changes.selection_set("MED-Lino")
+    category_page._undo_category_change()
+    assert category_page._category_changes.get_children() == ()
+    assert "MED-Lino" in category_page._category_tree.get_children()

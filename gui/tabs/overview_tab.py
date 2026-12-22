@@ -12,6 +12,10 @@ in memory — nothing new to upload. Current sources:
                                                    marked as shipped
                                                    (no Data Uscita yet, i.e.
                                                    no exit document made)
+      - "new_comment" IN MACC. / PROD.         -> dyeing ticket, checked against
+                                                   active and queued Machine Timeline
+                                                   bagni; blank values are flagged
+                                                   as Check.
   • Prezzi (prezzi_tab._validation_issues) — Listini validation notices,
     shown separately from price anomalies calculated from Situazione Generale.
 
@@ -38,7 +42,7 @@ import tkinter as tk
 import threading
 from tkinter import filedialog, messagebox, ttk
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -49,6 +53,7 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 from utility.utils import load_settings, parse_number, bind_escape_to_close, keep_window_on_top
 from utility import notifications
 import calculate.situazione as business_logic
+from calculate import machine_timeline
 from utility.ui_thread import post_to_ui
 from gui.tree_fit import TableModel, debounced, fit_columns
 from gui.tabs.situazione_tab import COLUMN_SPEC
@@ -84,11 +89,6 @@ READY_MARK = "pronto da spedire"
 SHORTAGE_MARK = "PG-X"
 DELIVERY_ALERT_DAYS = 3
 QUALITY_READY_CODES = {"AA", "AC", "AU", "AT"}
-AVAILABLE_YARN_HIDDEN_COLUMNS = {
-    "prezzo", "prezzo_lisini", "densita", "data", "delivery_date", "consegna",
-    "cq", "tinto", "old_comment", "planedate", "data_qualita", "data_uscita",
-    "custom", "days_in_qc", "ritardo_consegna",
-}
 HEADERS_IT = {
     "cliente": "Cliente", "colore": "Colore", "titolo": "Titolo",
     "articolo": "Articolo", "codice": "Codice", "ordine": "Ordine",
@@ -515,6 +515,154 @@ def build_critical_delivery_colors(
     return result.sort_values("days_to_delivery", ascending=True)
 
 
+DYEING_TICKET_COLUMNS = [
+    "cliente", "articolo", "titolo", "codice", "colore", "ordine", "riga",
+    "partita", "rocche", "mc", "bagno", "new_comment",
+]
+
+
+def build_dyeing_ticket_frame(
+    situation_df: pd.DataFrame, timeline_blocks: pd.DataFrame,
+) -> pd.DataFrame:
+    """Keep active dyeing statuses, route completed Bagni to QC, and flag unmatched rows."""
+    if situation_df is None or situation_df.empty:
+        return pd.DataFrame(columns=DYEING_TICKET_COLUMNS)
+
+    timeline_statuses: dict[str, set[str]] = {}
+    if (
+        isinstance(timeline_blocks, pd.DataFrame)
+        and {"bagno", "status"}.issubset(timeline_blocks.columns)
+    ):
+        for bagno, status in zip(timeline_blocks["bagno"], timeline_blocks["status"]):
+            key = business_logic.bagno_key(bagno)
+            if key:
+                timeline_statuses.setdefault(key, set()).add(
+                    "" if pd.isna(status) else str(status).strip().casefold()
+                )
+
+    comments = situation_df.get(
+        "new_comment", pd.Series("", index=situation_df.index)
+    ).fillna("").astype(str).str.strip()
+    rows = []
+    for (_, row), status in zip(situation_df.iterrows(), comments.tolist()):
+        normalized_status = status.casefold()
+        missing_status = not normalized_status or normalized_status == "nan"
+        is_dyeing = normalized_status == "in macc." or normalized_status.startswith("prod.")
+        if not (missing_status or is_dyeing):
+            continue
+
+        bagno = business_logic.bagno_key(row.get("bagno"))
+        statuses = timeline_statuses.get(bagno, set())
+        timeline_active = bool(statuses & {"running", "queued"})
+        if is_dyeing and "done" in statuses and not timeline_active:
+            continue
+        record = row.to_dict()
+        record["new_comment"] = (
+            "Check" if missing_status or not timeline_active else status
+        )
+        rows.append(record)
+
+    return pd.DataFrame(rows).reindex(columns=DYEING_TICKET_COLUMNS, fill_value="")
+
+
+def _partita_keys(frame: pd.DataFrame) -> set[str]:
+    if frame is None or frame.empty or "partita" not in frame.columns:
+        return set()
+    values = frame["partita"].fillna("").astype(str).str.strip()
+    return set(values[values.ne("")])
+
+
+def _partita_count(frame: pd.DataFrame) -> int:
+    return len(_partita_keys(frame))
+
+
+def _without_partite(frame: pd.DataFrame, excluded: set[str]) -> pd.DataFrame:
+    if frame.empty or not excluded or "partita" not in frame.columns:
+        return frame
+    values = frame["partita"].fillna("").astype(str).str.strip()
+    return frame.loc[~values.isin(excluded)].copy()
+
+
+def build_overview_partita_tickets(
+    situation_df: pd.DataFrame, copertura_df: pd.DataFrame, now=None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Partition Situation Partite into ready, yarn, QC, and dyeing tickets."""
+    if situation_df is None or situation_df.empty:
+        empty = pd.DataFrame() if situation_df is None else situation_df.iloc[0:0].copy()
+        return empty.copy(), empty.copy(), empty.copy(), pd.DataFrame(columns=DYEING_TICKET_COLUMNS)
+
+    current = datetime.now() if now is None else now
+    comments = situation_df.get(
+        "new_comment", pd.Series("", index=situation_df.index)
+    ).fillna("").astype(str).str.strip().str.casefold()
+    missing_status = comments.eq("") | comments.eq("nan")
+    comment_text = situation_df.get(
+        "comment", pd.Series("", index=situation_df.index)
+    ).fillna("").astype(str)
+
+    cq_ready = situation_df.get(
+        "cq", pd.Series("", index=situation_df.index)
+    ).astype(str).str.strip().str.upper().isin(QUALITY_READY_CODES)
+    quality_dates = pd.to_datetime(
+        situation_df.get("data_qualita", pd.Series(index=situation_df.index)), errors="coerce"
+    )
+    today = pd.Timestamp(current)
+    if today.tzinfo is not None:
+        today = pd.Timestamp(today.to_pydatetime().astimezone().replace(tzinfo=None))
+    quality_older_than_3_days = quality_dates.notna() & (
+        (today.normalize() - quality_dates.dt.normalize()).dt.days > 3
+    )
+    no_invoice = pd.to_datetime(
+        situation_df.get("data_uscita", pd.Series(index=situation_df.index)), errors="coerce"
+    ).isna()
+    ready_candidate = situation_df.loc[
+        (comments.eq("pronto da spedire") | (cq_ready & quality_older_than_3_days))
+        & no_invoice
+    ].copy()
+
+    completed = business_logic.completed_bagno_keys(copertura_df, current)
+    qc_candidate = business_logic.build_qc_queue(situation_df, completed)
+
+    pgx_comment = comment_text.str.contains(SHORTAGE_MARK, case=False, regex=False, na=False)
+    downstream_status = (
+        comments.isin({"pronto da spedire", "c.q", "spedita", "in macc."})
+        | comments.str.startswith("prod.")
+    )
+    shortage_candidate = situation_df.loc[
+        (pgx_comment | comments.eq("filato")) & ~missing_status & ~downstream_status
+    ].copy()
+
+    timeline_blocks = machine_timeline.build_blocks(
+        situation_df, copertura_df, now=current
+    )
+    dyeing_candidate = build_dyeing_ticket_frame(situation_df, timeline_blocks)
+
+    qc_partite = _partita_keys(qc_candidate)
+    ready_df = _without_partite(ready_candidate, qc_partite)
+    ready_partite = _partita_keys(ready_df)
+    shortage_df = _without_partite(shortage_candidate, qc_partite | ready_partite)
+    shortage_partite = _partita_keys(shortage_df)
+    dyeing_df = _without_partite(
+        dyeing_candidate, qc_partite | ready_partite | shortage_partite
+    )
+    assigned = qc_partite | ready_partite | shortage_partite | _partita_keys(dyeing_df)
+
+    partita_values = situation_df.get(
+        "partita", pd.Series("", index=situation_df.index)
+    ).fillna("").astype(str).str.strip()
+    unassigned = situation_df.loc[partita_values.ne("") & ~partita_values.isin(assigned)]
+    if not unassigned.empty:
+        logger.warning(
+            "Overview: %d unclassified Partita row(s) flagged as Check in Da Tingere",
+            _partita_count(unassigned),
+        )
+        fallback = unassigned.reindex(columns=DYEING_TICKET_COLUMNS, fill_value="").copy()
+        fallback["new_comment"] = "Check"
+        dyeing_df = pd.concat([dyeing_df, fallback], ignore_index=True)
+
+    return ready_df, shortage_df, qc_candidate, dyeing_df
+
+
 class OverviewTab(ttk.Frame):
     """Dashboard: KPI cards + charts + detail lists, all read-only."""
 
@@ -905,53 +1053,15 @@ class OverviewTab(ttk.Frame):
                 values = df[col] if col in df.columns else pd.Series("", index=df.index)
                 df[col] = values.fillna("").astype(str).str.strip()
 
-        # Keep every shortage row whose Commento contains PG-X.  The raw-yarn
-        # match is only an informational column; it must never filter out a
-        # shortage that has no available yarn match.
-        shortage_df = df.iloc[0:0].copy()
-        if not df.empty and "comment" in df.columns:
-            shortage_mask = df["comment"].astype(str).str.contains(
-                SHORTAGE_MARK, case=False, regex=False, na=False
-            )
-            shortage_df = df.loc[shortage_mask].copy()
-            if "raw_yarn_match" not in shortage_df.columns:
-                shortage_df["raw_yarn_match"] = ""
-        available_yarn_df = df.iloc[0:0].copy()
-        if not df.empty and {"comment", "raw_yarn_match"}.issubset(df.columns):
-            waiting_for_yarn = df["comment"].fillna("").astype(str).str.strip().str.upper().str.startswith("PG-X")
-            yarn_available = df["raw_yarn_match"].fillna("").astype(str).str.strip().ne("")
-            available_yarn_df = df.loc[waiting_for_yarn & yarn_available].reindex(
-                columns=[key for key, _, _ in COLUMN_SPEC if key not in AVAILABLE_YARN_HIDDEN_COLUMNS],
-                fill_value="",
-            ).copy()
-        # "Colori pronti" means: quality is completed with a ready code,
-        # more than three days have passed since the quality date, and no
-        # warehouse exit/invoice has been recorded yet.  Do not rely only on
-        # New Comment, because that status can be carried from old history.
-        ready_df = df.iloc[0:0].copy()
-        if not df.empty:
-            cq_ready = df.get(
-                "cq", pd.Series("", index=df.index)
-            ).astype(str).str.strip().str.upper().isin(QUALITY_READY_CODES)
-            quality_dates = pd.to_datetime(
-                df.get("data_qualita", pd.Series(index=df.index)), errors="coerce"
-            )
-            quality_older_than_3_days = quality_dates.notna() & (
-                (pd.Timestamp.now().normalize() - quality_dates.dt.normalize()).dt.days > 3
-            )
-            no_invoice = pd.to_datetime(
-                df.get("data_uscita", pd.Series(index=df.index)), errors="coerce"
-            ).isna()
-            ready_df = df.loc[cq_ready & quality_older_than_3_days & no_invoice].copy()
-        # "In Q.C": everything dyed and still waiting in quality control (not only the late rows), plus the
-        # colours that just finished on a machine and therefore left that machine's table.  Based on the
-        # visible report fields, so stale Custom values cannot leak old rows into it.
         copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
-        check_df = business_logic.build_qc_queue(df, business_logic.completed_bagno_keys(copertura))
+        ready_df, shortage_df, check_df, dyeing_df = build_overview_partita_tickets(
+            df, copertura
+        )
 
-        n_shortage_colors = shortage_df["colore"].nunique() if not shortage_df.empty else 0
-        n_available_yarn_colors = available_yarn_df["colore"].nunique() if not available_yarn_df.empty else 0
-        n_ready_colors = ready_df["colore"].nunique() if not ready_df.empty else 0
+        n_shortage_partite = _partita_count(shortage_df)
+        n_ready_partite = _partita_count(ready_df)
+        n_qc_partite = _partita_count(check_df)
+        n_dyeing_partite = _partita_count(dyeing_df)
         elvy_mask = df.get("cliente", pd.Series("", index=df.index)).astype(str).str.upper().isin({"ELVY", "3009", "3009.0"})
         elvy_df = df.loc[elvy_mask].copy()
         elvy_delivery = pd.to_datetime(elvy_df.get("delivery_date", pd.Series(index=elvy_df.index)), errors="coerce")
@@ -967,21 +1077,21 @@ class OverviewTab(ttk.Frame):
         critical_df = build_critical_delivery_colors(df, today=today)
         totale_cols = ["cliente", "articolo", "titolo", "codice", "colore", "partita", "rocche",
                        "mc", "cq", "bagno", "new_comment", "delivery_date"]
-        self._add_card(0, "📋 Totale partite", f"{len(df):,}",
+        self._add_card(0, "📋 Totale partite", f"{_partita_count(df):,}",
                         on_click=lambda: self._open_data_ticket("Totale partite", df, totale_cols, "totale_partite.xlsx"))
         ready_cols = ["cliente", "codice", "colore", "titolo", "prezzo", "prezzo_lisini", "partita", "rocche", "mc", "bagno"]
-        self._add_card(1, "📦 Pronte da spedire", str(n_ready_colors),
+        self._add_card(1, "📦 Pronte da spedire", f"{n_ready_partite:,}",
                         on_click=lambda: self._open_data_ticket("Colori pronti da spedire (senza uscita)", ready_df, ready_cols, "colori_pronti.xlsx"))
         shortage_cols = ["cliente", "codice", "colore", "titolo", "ordine", "riga", "partita", "rocche", "comment", "raw_yarn_match"]
-        self._add_card(2, "⚠️ In attesa di filato", str(n_shortage_colors),
+        self._add_card(2, "⚠️ In attesa di filato", f"{n_shortage_partite:,}",
                         on_click=lambda: self._open_data_ticket("Colori in attesa di filato", shortage_df, shortage_cols, "colori_filato_mancante.xlsx"))
         check_cols = ["cliente", "codice", "colore", "titolo", "partita", "bagno", "rocche", "days_in_qc", "new_comment"]
-        self._add_card(3, "⚠️ In Q.C", f"{len(check_df):,}", danger_card=not check_df.empty,
+        self._add_card(3, "⚠️ In Q.C", f"{n_qc_partite:,}", danger_card=not check_df.empty,
                         on_click=lambda: self._open_data_ticket("In Q.C (tinti, in attesa di controllo qualità / fattura)", check_df, check_cols, "colori_in_qc.xlsx"))
         elvy_cols = ["articolo", "titolo", "codice", "colore", "prezzo", "ordine", "riga", "data",
                      "partita", "rocche", "mc", "comment", "cq", "bagno", "new_comment",
                      "delivery_date", "days_to_delivery"]
-        self._add_card(4, "🎨 Elvy: totale colori", f"{elvy_total_colors:,}",
+        self._add_card(9, "🎨 Elvy: totale colori", f"{elvy_total_colors:,}",
                         on_click=lambda: self._open_data_ticket("Tutti i colori Elvy", elvy_df, elvy_cols, "colori_elvy.xlsx"))
         self._add_card(5, f"📅 Elvy: entro {DELIVERY_ALERT_DAYS} giorni", f"{elvy_due_colors:,}",
                         danger_card=elvy_due_colors > 0,
@@ -1016,19 +1126,15 @@ class OverviewTab(ttk.Frame):
                 critical_df, critical_cols, "colori_critici_consegna.xlsx",
             ),
         )
-        available_yarn_columns = [
-            key for key, _, _ in COLUMN_SPEC if key not in AVAILABLE_YARN_HIDDEN_COLUMNS
-        ]
-        available_yarn_headers = {
-            key: header for key, header, _ in COLUMN_SPEC if key in available_yarn_columns
-        }
         self._add_card(
-            9, "🧶 Filato disponibile", f"{n_available_yarn_colors:,}",
-            danger_card=n_available_yarn_colors > 0,
+            4, "🎨 Da Tingere", f"{n_dyeing_partite:,}",
+            danger_card=bool(
+                not dyeing_df.empty
+                and dyeing_df["new_comment"].astype(str).str.casefold().eq("check").any()
+            ),
             on_click=lambda: self._open_data_ticket(
-                "Filato disponibile per colori in attesa",
-                available_yarn_df, available_yarn_columns, "filato_disponibile.xlsx",
-                column_headers=available_yarn_headers,
+                "Da Tingere", dyeing_df, DYEING_TICKET_COLUMNS,
+                "da_tingere.xlsx", highlight_check_rows=True,
             ),
         )
 
@@ -1320,7 +1426,8 @@ class OverviewTab(ttk.Frame):
                 widget.bind("<Button-1>", lambda _event, cb=on_click: cb())
 
     def _open_data_ticket(self, title: str, df: pd.DataFrame, cols: list[str], export_filename: str,
-                          column_headers: dict[str, str] | None = None) -> None:
+                          column_headers: dict[str, str] | None = None,
+                          highlight_check_rows: bool = False) -> None:
         """Generic ticket popup for an Overview card: search/clear toolbar,
         a Treeview in the same column order given, and an Export Excel that
         classifies each column's format from its own data -- the same
@@ -1349,6 +1456,7 @@ class OverviewTab(ttk.Frame):
         tree = ttk.Treeview(window, columns=available_cols, show="headings")
         tree.tag_configure("stripe_a", background="#ffffff", foreground="#25364d")
         tree.tag_configure("stripe_b", background="#eef4fb", foreground="#25364d")
+        tree.tag_configure("check", background="#fee2e2", foreground="#991b1b")
         sort_state: dict[str, bool] = {}
         model = TableModel(available_cols)
 
@@ -1380,8 +1488,16 @@ class OverviewTab(ttk.Frame):
         def render(*_args):
             rows = model.visible(search.get())
             tree.delete(*tree.get_children())
+            check_index = available_cols.index("new_comment") if (
+                highlight_check_rows and "new_comment" in available_cols
+            ) else None
             for index, values in enumerate(rows):
-                tree.insert("", "end", values=values, tags=("stripe_a" if index % 2 == 0 else "stripe_b",))
+                is_check = (
+                    check_index is not None
+                    and str(values[check_index]).strip().casefold() == "check"
+                )
+                tag = "check" if is_check else "stripe_a" if index % 2 == 0 else "stripe_b"
+                tree.insert("", "end", values=values, tags=(tag,))
 
         model.load(subset_df)
         fit_columns(tree, available_cols, model.rows)        # widths follow the data, not a fixed 115/170

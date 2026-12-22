@@ -211,6 +211,18 @@ class MasterDataTab(ttk.Frame):
         ttk.Button(
             controls, text="Refresh", command=self._refresh_category_management,
         ).pack(side="right")
+        # What was renamed / merged / removed, with an undo.
+        ttk.Label(frame, text="Changes made (select one to undo it)", font=("Segoe UI", 9, "bold")).grid(
+            row=3, column=0, sticky="w", pady=(10, 0))
+        self._category_changes = ttk.Treeview(
+            frame, columns=("category", "becomes"), show="headings", selectmode="browse", height=4)
+        self._category_changes.heading("category", text="Category")
+        self._category_changes.column("category", width=300, anchor="w")
+        self._category_changes.heading("becomes", text="Became")
+        self._category_changes.column("becomes", width=300, anchor="w")
+        self._category_changes.grid(row=4, column=0, columnspan=3, sticky="ew")
+        ttk.Button(frame, text="Undo selected change", command=self._undo_category_change).grid(
+            row=5, column=0, sticky="w", pady=(6, 0))
         book.add(frame, text="Categories")
         self._refresh_category_management()
 
@@ -226,6 +238,9 @@ class MasterDataTab(ttk.Frame):
                 "", "end", iid=name, values=(name, counts.get(name, 0)),
             )
         self._category_target.configure(values=names)
+        self._category_changes.delete(*self._category_changes.get_children())
+        for source, target in prezzi_logic.list_category_changes(df):
+            self._category_changes.insert("", "end", iid=source, values=(source, target or "(removed)"))
 
     def _rename_or_merge_category(self):
         selected = self._category_tree.selection()
@@ -242,10 +257,17 @@ class MasterDataTab(ttk.Frame):
         action = "merge" if target.casefold() in {
             name.casefold() for name in prezzi_logic.known_categories(df)
         } else "rename"
+        conflicts = prezzi_logic.category_merge_conflicts(source, target, df) if action == "merge" else []
+        warning = ""
+        if conflicts:
+            warning = ("\n\nWARNING: these colours are priced differently by the two categories, so the merged category "
+                       "may offer no price for them:\n  " + "\n  ".join(conflicts))
         if not messagebox.askyesno(
             "Confirm category change",
             f"{action.title()} '{source}' into '{target}'?\n\n"
-            f"This changes the category for {count} known article(s) and may change category-based prices.",
+            f"This changes the category for {count} known article(s) and may change category-based prices."
+            f"{warning}",
+            icon="warning" if conflicts else "question",
             parent=self,
         ):
             return
@@ -254,6 +276,24 @@ class MasterDataTab(ttk.Frame):
         except (OSError, ValueError) as exc:
             logger.exception("Categories: couldn't rename or merge %r", source)
             messagebox.showerror("Categories", f"Couldn't change the category:\n{exc}", parent=self)
+            return
+        self._apply_category_change()
+
+    def _undo_category_change(self):
+        selected = self._category_changes.selection()
+        if not selected:
+            messagebox.showinfo("Categories", "Select a change to undo first.", parent=self)
+            return
+        category = selected[0]
+        if not messagebox.askyesno(
+            "Undo category change", f"Make '{category}' a category of its own again, with its articles?", parent=self,
+        ):
+            return
+        try:
+            prezzi_logic.restore_category(category)
+        except (OSError, ValueError) as exc:
+            logger.exception("Categories: couldn't undo the change of %r", category)
+            messagebox.showerror("Categories", f"Couldn't undo the change:\n{exc}", parent=self)
             return
         self._apply_category_change()
 

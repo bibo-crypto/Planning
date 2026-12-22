@@ -304,3 +304,62 @@ def test_reapply_reports_back_even_when_the_listini_file_is_gone(category_env, l
 
     assert _pump(tk_root, lambda: done)                     # the Category Review screen is never left waiting
     assert not tab._uploading
+
+
+def _two_categories_listini(second_price=4.0):
+    """MED-Cottone (C010003S) and MED-Lino (C010032S) price colour 00101 the same or differently."""
+    return pd.DataFrame([
+        {"CLARTICOLO": "C010003S", "CLCOLORE": "00101", "LIVELLOLPZ": 1, "PREZZOLPZ": 4.0, "CATEGORY": "MED-Cottone"},
+        {"CLARTICOLO": "C010003S", "CLCOLORE": "00102", "LIVELLOLPZ": 1, "PREZZOLPZ": 5.0, "CATEGORY": "MED-Cottone"},
+        {"CLARTICOLO": "C010032S", "CLCOLORE": "00101", "LIVELLOLPZ": 1, "PREZZOLPZ": second_price, "CATEGORY": "MED-Lino"},
+        {"CLARTICOLO": "C010032S", "CLCOLORE": "00999", "LIVELLOLPZ": 1, "PREZZOLPZ": 7.0, "CATEGORY": "MED-Lino"},   # only Lino has it
+    ])
+
+
+def test_a_merge_of_categories_with_the_same_prices_has_no_warning(category_env):
+    assert prezzi.category_merge_conflicts("MED-Lino", "MED-Cottone", _two_categories_listini(4.0)) == []
+
+
+def test_a_merge_of_categories_that_price_a_colour_differently_names_the_colour(category_env):
+    conflicts = prezzi.category_merge_conflicts("MED-Lino", "MED-Cottone", _two_categories_listini(4.8))
+    assert len(conflicts) == 1 and "colour 101" in conflicts[0] and "4.8 in MED-Lino" in conflicts[0] and "4 in MED-Cottone" in conflicts[0]
+    assert "102" not in conflicts[0] and "999" not in conflicts[0]               # a colour only one of them prices is safe
+    assert prezzi.category_merge_conflicts("MED-Lino", "MED-Cottone", None) == []
+
+
+def test_the_merge_check_uses_the_current_price_and_the_names_as_they_are_now(category_env):
+    frame = _two_categories_listini(4.0)
+    old = frame.iloc[[2]].copy()
+    old["PREZZOLPZ"] = 9.9                                                   # a superseded price (rows are oldest-first)
+    frame = pd.concat([old, frame], ignore_index=True)
+    assert prezzi.category_merge_conflicts("MED-Lino", "MED-Cottone", frame) == []
+    prezzi.rename_category("MED-Lino", "MED-Linen")
+    assert prezzi.category_merge_conflicts("MED-Linen", "MED-Cottone", _two_categories_listini(4.8))
+
+
+def test_a_rename_merge_or_removal_can_be_listed_and_undone(category_env):
+    prezzi.rename_category("MED- MICROTENCEL-UNICO", "MED-Microtencel")
+    prezzi.rename_category("MED- MICROTENCEL RITORTO", "MED-Microtencel")
+    prezzi.delete_category("MED-Cottone")
+    changes = dict(prezzi.list_category_changes())
+    assert changes == {"MED- Microtencel-Unico": "MED-Microtencel", "MED- Microtencel Ritorto": "MED-Microtencel",
+                       "MED-Cottone": ""}                                        # listed as spelled, not as stored
+    assert prezzi.category_for_article("C010714S") == "MED-Microtencel"
+    # undo the merge of one of them: its articles are back in their own category, the other stays merged
+    prezzi.restore_category("med- microtencel-unico")
+    assert prezzi.category_for_article("C010714S").casefold().endswith("unico")
+    assert prezzi.category_for_article("C010766S") == "MED-Microtencel"
+    # undo the removal: the articles have their category (and its price) again
+    assert prezzi.category_for_article("C010003S") == ""
+    prezzi.restore_category("MED-Cottone")
+    assert prezzi.category_for_article("C010003S") == "MED-Cottone"
+    with pytest.raises(ValueError):
+        prezzi.restore_category("MED-Cottone")                                # nothing left to undo
+
+
+def test_only_the_newest_backups_of_the_changes_are_kept(category_env, monkeypatch):
+    monkeypatch.setattr(prezzi, "MAX_CATEGORY_BACKUPS", 3)
+    for index in range(6):
+        prezzi.rename_category(f"MED-Old{index}", f"MED-New{index}")
+    assert len(list(prezzi._CATEGORY_ALIASES_PATH.parent.glob("prezzi_category_aliases_*.bak"))) == 3
+    assert len(prezzi.list_category_changes()) == 6                          # pruning never touches the changes themselves

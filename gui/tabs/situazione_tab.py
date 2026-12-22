@@ -677,7 +677,8 @@ class SituazioneTab(SituationSourcesMixin, SituationRefreshMixin, ttk.Frame):
             # Measuring only the longest string is much faster than measuring
             # every cell, especially for large Excel exports.
             longest_value = max(values, key=len, default="")
-            longest = max(heading_font.measure(COLUMN_LABELS.get(col, col)), body_font.measure(longest_value))
+            label = COLUMN_LABELS.get(col, col)
+            longest = max(heading_font.measure(label), body_font.measure(longest_value))
             width = max(65, min(longest + 22, 300))
             self.tree.column(col, width=width, minwidth=min(width, 65), stretch=False)
 

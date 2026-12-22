@@ -114,6 +114,7 @@ def _find_column(columns, *aliases):
 
 _REFERENCE_MAP_PATH = Path(__file__).resolve().parent.parent / "data" / "prezzi_category_map.json"
 _CATEGORY_OVERRIDES_PATH = APP_DATA_DIR / "settings" / "prezzi_category_overrides.json"
+MAX_CATEGORY_BACKUPS = 30
 _CATEGORY_ALIASES_PATH = APP_DATA_DIR / "settings" / "prezzi_category_aliases.json"
 
 
@@ -329,6 +330,72 @@ def _save_category_aliases(aliases: dict[str, str]) -> None:
     if not backup.exists():
         atomic_write_text(backup, "{}")
     atomic_write_text(path, json.dumps(aliases, ensure_ascii=False, indent=2, sort_keys=True))
+    # Every change keeps a backup of the file as it was; only the newest ones are worth keeping.
+    for old_backup in sorted(path.parent.glob(f"{path.stem}_*.bak"))[:-MAX_CATEGORY_BACKUPS]:
+        try:
+            old_backup.unlink()
+        except OSError:
+            pass
+
+
+def list_category_changes(df: pd.DataFrame | None = None) -> list[tuple[str, str]]:
+    """The renames / merges / removals made in Master Data > Categories: [(category, where it went)], ``""`` = removed.
+
+    The changes are stored by lower-case name; the category is listed as it is spelled in the maps / Listini / overrides."""
+    spelled: dict[str, str] = {}
+    sources = list(_reference_category_map().values()) + list(_load_category_overrides().values())
+    if df is not None and not df.empty and "CATEGORY" in df.columns:
+        sources += [value for value in df["CATEGORY"].dropna() if clean_text(value)]
+    for name in sources:
+        formatted = _format_category(name)
+        if formatted:
+            spelled.setdefault(formatted.casefold(), formatted)
+    return sorted(((spelled.get(source, _format_category(source) or source), target)
+                   for source, target in _load_category_aliases().items()), key=lambda item: item[0].casefold())
+
+
+def restore_category(category: str) -> None:
+    """Undo the rename, merge or removal of *category*: it is a category of its own again, with its articles."""
+    key = _format_category(category).casefold()
+    aliases = _load_category_aliases()
+    if key not in aliases:
+        raise ValueError("This category has no change to undo.")
+    del aliases[key]
+    _save_category_aliases(aliases)
+
+
+def category_merge_conflicts(source: str, target: str, df: pd.DataFrame | None, limit: int = 8) -> list[str]:
+    """Colours that would get SEVERAL different prices if *source* were merged into *target* (empty list = safe).
+
+    The price of a category for a colour is the one most of its articles agree on; two categories that price the same
+    colour differently would end up voting against each other (a tie offers no price at all).  Compared on the current
+    price of every article and colour of the loaded Listini, each category as it is named now."""
+    if df is None or df.empty or not {"CLARTICOLO", "CLCOLORE", "PREZZOLPZ", "CATEGORY"}.issubset(df.columns):
+        return []
+    aliases = _load_category_aliases()
+    wanted = {_resolve_category(source, aliases).casefold(): "source", _resolve_category(target, aliases).casefold(): "target"}
+    current: dict[tuple[str, str], tuple[str, float]] = {}
+    for article, color, price, category in df[["CLARTICOLO", "CLCOLORE", "PREZZOLPZ", "CATEGORY"]].itertuples(index=False, name=None):
+        resolved = _resolve_category(category, aliases).casefold()
+        if resolved not in wanted or pd.isna(price):
+            continue
+        try:
+            value = round(float(price), 4)
+        except (TypeError, ValueError):
+            continue
+        if value > 0.01:
+            current[(clean_text(article).upper(), _price_color_key(color))] = (wanted[resolved], value)
+    prices: dict[str, dict[str, set[float]]] = {}
+    for (_article, color), (side, value) in current.items():
+        prices.setdefault(color, {}).setdefault(side, set()).add(value)
+    conflicts = []
+    for color, sides in sorted(prices.items()):
+        # Only a colour priced by BOTH categories can conflict; a colour only one of them has keeps its price.
+        if "source" in sides and "target" in sides and sides["source"] != sides["target"]:
+            conflicts.append(f"colour {color}: {', '.join(f'{v:g}' for v in sorted(sides['source']))} in "
+                             f"{_format_category(source)} vs {', '.join(f'{v:g}' for v in sorted(sides['target']))} in "
+                             f"{_format_category(target)}")
+    return conflicts[:limit] if limit else conflicts
 
 
 def rename_category(source: str, target: str) -> None:
