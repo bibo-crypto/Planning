@@ -1,8 +1,8 @@
 # windows-exe — FAILURE
 
-- commit: `7ccbed8` on `main` — Apply latest Claude changes
-- run: https://github.com/bibo-crypto/Planning/actions/runs/50898610522
-- event: push   |   report written: 2026-12-21 21:11 UTC
+- commit: `720ee43` on `main` — feat(claude-on-main-7ccbed8, biglietto-settings, overview): 16 added,…
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51175686567
+- event: push   |   report written: 2026-12-22 21:41 UTC
 
 ## Jobs
 
@@ -19,7 +19,7 @@ No pytest.log artifact for this run.
 - result: **CHECK** — `Planning started` logged 0× (expected 2: empty profile, then restart)
 
 ```
-2026-12-21 21:06:16  DEBUG     Import warm-up: openpyxl could not be imported
+2026-12-22 21:36:36  DEBUG     Import warm-up: openpyxl could not be imported
 Traceback (most recent call last):
   File "utility\warmup.py", line 33, in _import_chain
     importlib.import_module(name)
@@ -45,7 +45,7 @@ Traceback (most recent call last):
   File "pyimod02_importers.py", line 457, in exec_module
   File "openpyxl\styles\alignment.py", line 5, in <module>
 ImportError: cannot import name 'Bool' from partially initialized module 'openpyxl.descriptors' (most likely due to a circular import) (D:\a\Planning\Planning\dist\Planning\_internal\openpyxl\descriptors\__init__.py)
-2026-12-21 21:08:47  DEBUG     Import warm-up: openpyxl could not be imported
+2026-12-22 21:39:07  DEBUG     Import warm-up: openpyxl could not be imported
 Traceback (most recent call last):
   File "utility\warmup.py", line 33, in _import_chain
     importlib.import_module(name)
