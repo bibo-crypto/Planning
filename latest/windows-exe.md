@@ -1,8 +1,8 @@
 # windows-exe — FAILURE
 
-- commit: `835ea5f` on `fix/remove-stale-biglietti-test-720ee43` — Fix stale Biglietti test and add Overview Partita coverage
-- run: https://github.com/bibo-crypto/Planning/actions/runs/51412910181
-- event: pull_request   |   report written: 2026-12-23 19:05 UTC
+- commit: `835ea5f` on `fix/remove-stale-biglietti-test-720ee43` — fix: remove stale Biglietti test and cover Overview Partita tickets
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51412892373
+- event: push   |   report written: 2026-12-23 19:05 UTC
 
 ## Jobs
 
@@ -19,7 +19,7 @@ No pytest.log artifact for this run.
 - result: **CHECK** — `Planning started` logged 0× (expected 2: empty profile, then restart)
 
 ```
-2026-12-23 18:59:56  DEBUG     Import warm-up: openpyxl could not be imported
+2026-12-23 19:00:25  DEBUG     Import warm-up: openpyxl could not be imported
 Traceback (most recent call last):
   File "utility\warmup.py", line 33, in _import_chain
     importlib.import_module(name)
@@ -45,7 +45,7 @@ Traceback (most recent call last):
   File "pyimod02_importers.py", line 457, in exec_module
   File "openpyxl\styles\alignment.py", line 5, in <module>
 ImportError: cannot import name 'Bool' from partially initialized module 'openpyxl.descriptors' (most likely due to a circular import) (D:\a\Planning\Planning\dist\Planning\_internal\openpyxl\descriptors\__init__.py)
-2026-12-23 19:02:27  DEBUG     Import warm-up: openpyxl could not be imported
+2026-12-23 19:02:55  DEBUG     Import warm-up: openpyxl could not be imported
 Traceback (most recent call last):
   File "utility\warmup.py", line 33, in _import_chain
     importlib.import_module(name)
