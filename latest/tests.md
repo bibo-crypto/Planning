@@ -1,8 +1,8 @@
 # tests — SUCCESS
 
-- commit: `835ea5f` on `fix/remove-stale-biglietti-test-720ee43` — Fix stale Biglietti test and add Overview Partita coverage
-- run: https://github.com/bibo-crypto/Planning/actions/runs/51412910226
-- event: pull_request   |   report written: 2026-12-23 19:06 UTC
+- commit: `19430ef` on `fix/remove-stale-biglietti-test-720ee43` — fix(startup): remove openpyxl from background import warm-up
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51437733840
+- event: push   |   report written: 2026-12-23 21:10 UTC
 
 ## Jobs
 
