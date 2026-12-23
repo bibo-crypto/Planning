@@ -1,10 +1,10 @@
 {
   "workflow": "windows-exe",
   "conclusion": "failure",
-  "sha": "720ee43",
-  "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51175686567",
-  "written": "2026-12-22 21:41 UTC",
+  "sha": "835ea5f",
+  "branch": "fix/remove-stale-biglietti-test-720ee43",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51412910181",
+  "written": "2026-12-23 19:05 UTC",
   "jobs": [
     {
       "name": "build-and-smoke-test",
