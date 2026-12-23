@@ -51,6 +51,16 @@ def test_a_module_that_cannot_be_imported_is_swallowed_and_stops_only_its_own_ch
     assert "never_reached" not in imported and "fine" in imported       # the other chain is unaffected, nothing was raised
 
 
+def test_openpyxl_is_not_warmed_up_in_background():
+    # Concurrent openpyxl imports across threads deadlock / fail with a circular
+    # ImportError inside openpyxl.descriptors / openpyxl.formatting.
+    assert all(
+        module != "openpyxl" and not module.startswith("openpyxl.")
+        for chain in warmup.IMPORT_CHAINS
+        for module in chain
+    )
+
+
 def test_the_real_chains_leave_the_modules_importable_and_identical_to_a_normal_import():
     threads = warmup.start_import_warmup()
     for thread in threads:

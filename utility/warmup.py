@@ -18,9 +18,14 @@ import threading
 from utility.utils import logger
 
 # Each tuple is imported in order on ITS OWN thread; the two chains do not depend on each other.
+# Keep openpyxl out of background warm-up: importing `openpyxl` concurrently with
+# main-thread imports of openpyxl submodules (e.g. `openpyxl.formatting.rule` via
+# `exporters.master_formats`) triggers a Python import-lock deadlock / circular
+# import failure (`_DeadlockError` or `ImportError: cannot import name 'Bool'
+# from partially initialized module 'openpyxl.descriptors'`).
 IMPORT_CHAINS: tuple[tuple[str, ...], ...] = (
     ("numpy", "pandas"),
-    ("lxml.etree", "openpyxl"),
+    ("lxml.etree",),
 )
 
 _started: list[threading.Thread] = []
