@@ -1,24 +1,22 @@
 {
   "workflow": "windows-exe",
-  "conclusion": "failure",
-  "sha": "720ee43",
+  "conclusion": "success",
+  "sha": "19430ef",
   "branch": "fix/remove-stale-biglietti-test-720ee43",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51412872522",
-  "written": "2026-12-23 19:06 UTC",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51437750052",
+  "written": "2026-12-23 21:06 UTC",
   "jobs": [
     {
       "name": "build-and-smoke-test",
-      "conclusion": "failure",
-      "failed_steps": [
-        "Start packaged program smoke test"
-      ]
+      "conclusion": "success",
+      "failed_steps": []
     }
   ],
   "pytest": {},
   "failed_tests": [],
   "exe_smoke": {
-    "ok": false,
-    "started_count": 0,
+    "ok": true,
+    "started_count": 2,
     "hang_files": []
   }
 }
