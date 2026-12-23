@@ -1,15 +1,15 @@
-# tests — FAILURE
+# tests — SUCCESS
 
-- commit: `720ee43` on `fix/remove-stale-biglietti-test-720ee43` — feat(claude-on-main-7ccbed8, biglietto-settings, overview): 16 added,…
-- run: https://github.com/bibo-crypto/Planning/actions/runs/51412872527
-- event: push   |   report written: 2026-12-23 18:59 UTC
+- commit: `835ea5f` on `fix/remove-stale-biglietti-test-720ee43` — fix: remove stale Biglietti test and cover Overview Partita tickets
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51412892612
+- event: push   |   report written: 2026-12-23 19:04 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | failure | Run pytest and write JUnit XML |
-| pytest (3.14) | failure | Run pytest and write JUnit XML |
+| pytest (3.12) | success | - |
+| pytest (3.14) | success | - |
 
 ## pytest
 

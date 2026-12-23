@@ -1,24 +1,20 @@
 {
   "workflow": "tests",
-  "conclusion": "failure",
-  "sha": "720ee43",
+  "conclusion": "success",
+  "sha": "835ea5f",
   "branch": "fix/remove-stale-biglietti-test-720ee43",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51412872527",
-  "written": "2026-12-23 18:59 UTC",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51412892612",
+  "written": "2026-12-23 19:04 UTC",
   "jobs": [
     {
       "name": "pytest (3.12)",
-      "conclusion": "failure",
-      "failed_steps": [
-        "Run pytest and write JUnit XML"
-      ]
+      "conclusion": "success",
+      "failed_steps": []
     },
     {
       "name": "pytest (3.14)",
-      "conclusion": "failure",
-      "failed_steps": [
-        "Run pytest and write JUnit XML"
-      ]
+      "conclusion": "success",
+      "failed_steps": []
     }
   ],
   "pytest": {},
