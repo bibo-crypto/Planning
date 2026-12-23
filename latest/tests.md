@@ -1,8 +1,8 @@
 # tests — SUCCESS
 
-- commit: `19430ef` on `fix/remove-stale-biglietti-test-720ee43` — Fix stale Biglietti test and add Overview Partita coverage
-- run: https://github.com/bibo-crypto/Planning/actions/runs/51437750268
-- event: pull_request   |   report written: 2026-12-23 21:11 UTC
+- commit: `2965790` on `main` — Merge pull request #3 from bibo-crypto/fix/remove-stale-biglietti-tes…
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51441335090
+- event: push   |   report written: 2026-12-23 21:30 UTC
 
 ## Jobs
 
