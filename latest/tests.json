@@ -3,16 +3,16 @@
   "conclusion": "success",
   "sha": "835ea5f",
   "branch": "fix/remove-stale-biglietti-test-720ee43",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51412892612",
-  "written": "2026-12-23 19:04 UTC",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51412910226",
+  "written": "2026-12-23 19:06 UTC",
   "jobs": [
     {
-      "name": "pytest (3.12)",
+      "name": "pytest (3.14)",
       "conclusion": "success",
       "failed_steps": []
     },
     {
-      "name": "pytest (3.14)",
+      "name": "pytest (3.12)",
       "conclusion": "success",
       "failed_steps": []
     }

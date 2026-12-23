@@ -1,15 +1,15 @@
 # tests — SUCCESS
 
-- commit: `835ea5f` on `fix/remove-stale-biglietti-test-720ee43` — fix: remove stale Biglietti test and cover Overview Partita tickets
-- run: https://github.com/bibo-crypto/Planning/actions/runs/51412892612
-- event: push   |   report written: 2026-12-23 19:04 UTC
+- commit: `835ea5f` on `fix/remove-stale-biglietti-test-720ee43` — Fix stale Biglietti test and add Overview Partita coverage
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51412910226
+- event: pull_request   |   report written: 2026-12-23 19:06 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | success | - |
 | pytest (3.14) | success | - |
+| pytest (3.12) | success | - |
 
 ## pytest
 
