@@ -1,8 +1,8 @@
 # tests — FAILURE
 
-- commit: `720ee43` on `main` — feat(claude-on-main-7ccbed8, biglietto-settings, overview): 16 added,…
-- run: https://github.com/bibo-crypto/Planning/actions/runs/51175686716
-- event: push   |   report written: 2026-12-22 21:35 UTC
+- commit: `720ee43` on `fix/remove-stale-biglietti-test-720ee43` — feat(claude-on-main-7ccbed8, biglietto-settings, overview): 16 added,…
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51412872527
+- event: push   |   report written: 2026-12-23 18:59 UTC
 
 ## Jobs
 

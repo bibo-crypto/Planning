@@ -2,9 +2,9 @@
   "workflow": "tests",
   "conclusion": "failure",
   "sha": "720ee43",
-  "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51175686716",
-  "written": "2026-12-22 21:35 UTC",
+  "branch": "fix/remove-stale-biglietti-test-720ee43",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51412872527",
+  "written": "2026-12-23 18:59 UTC",
   "jobs": [
     {
       "name": "pytest (3.12)",
