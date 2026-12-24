@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -456,27 +457,85 @@ class SituationSourcesMixin:
             row.set_status(True, "⏳ Importing…")
 
         def worker():
+            source_path = str(path)
+            produzione_folder_path = None
+            produzione_manifest = None
+            produzione_changed = True
+            merged_frame = None
+            merged_internal = None
             try:
+                if key == "data_prod" and os.path.isdir(source_path):
+                    from parsers.produzione_folder import merge_produzione_folder_incremental
+                    from utility.situazione_db import load_frame_cache
+
+                    produzione_folder_path = source_path
+                    previous = db.get_upload(key) or {}
+                    previous_payload = {}
+                    try:
+                        previous_payload = json.loads(previous.get("data_json") or "{}")
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        previous_payload = {}
+                    cached_internal = load_frame_cache("produzione_folder_rows")
+
+                    previous_folder = str(Path(previous_payload.get("folder", "")).expanduser().resolve())
+                    current_folder = str(Path(produzione_folder_path).expanduser().resolve())
+
+                    if previous_folder != current_folder:
+                        cached_internal = None
+                        previous_files = []
+                    else:
+                        previous_files = previous_payload.get("files", [])
+
+                    source_path, merged_frame, merged_internal, merge_summary, produzione_manifest, produzione_changed = (
+                        merge_produzione_folder_incremental(
+                            source_path,
+                            cached_internal,
+                            previous_files,
+                        )
+                    )
+                    # The merger returns a Path; SQLite bindings and all
+                    # shared path stores use plain strings.
+                    source_path = str(source_path)
+                    logger.info(
+                        "Updated PRODUZIONE folder incrementally: %s file(s), %s sheet(s), %s expanded row(s), %s changed file(s)",
+                        merge_summary["files"], merge_summary["sheets"], merge_summary["rows"],
+                        merge_summary.get("changed_files", 0),
+                    )
                 _label, loader_fn = data_loaders.LOADERS[key]
-                df, errors = loader_fn(path)
+                if merged_frame is not None and not produzione_changed:
+                    df = db.load_frame_cache(key)
+                    errors = [] if df is not None and not df.empty else ["The cached production data is missing"]
+                else:
+                    df, errors = loader_fn(source_path)
                 if errors or df is None or df.empty:
                     raise ValueError("; ".join(errors) if errors else "The file is empty after filtering")
-                changed = db.save_frame_cache(key, df, source_path=path)
-                _store_production_analysis(key, path)
-                msg = f"✅ {len(df)} rows - {os.path.basename(path)}"
-                db.save_upload(key, os.path.basename(path), len(df), "ok", msg, file_path=str(path))
-                save_source(key, path)
+                if merged_frame is not None and produzione_changed:
+                    db.save_frame_cache("produzione_merged", merged_frame, source_path=source_path)
+                    db.save_frame_cache("produzione_folder_rows", merged_internal, source_path=source_path)
+                changed = db.save_frame_cache(key, df, source_path=source_path)
+                if produzione_changed:
+                    _store_production_analysis(key, source_path)
+                msg = f"✅ {len(df)} rows - {os.path.basename(source_path)}"
+                manifest_json = None
+                if produzione_manifest is not None:
+                    manifest_json = json.dumps(
+                        {"folder": produzione_folder_path, "files": produzione_manifest},
+                        ensure_ascii=False,
+                    )
+                db.save_upload(key, os.path.basename(source_path), len(df), "ok", msg,
+                               data_json=manifest_json, file_path=source_path)
+                save_source(key, source_path)
                 error = None
             except Exception as exc:  # noqa: BLE001
                 df, changed, msg, error = None, False, str(exc), exc
                 try:
-                    db.save_upload(key, os.path.basename(path), 0, "error", msg, file_path=str(path))
+                    db.save_upload(key, os.path.basename(source_path), 0, "error", msg, file_path=source_path)
                 except Exception as _ignored:
                     logger.debug("gui.tabs.situazione_sources.worker: ignored %r", _ignored)
 
             def apply_result():
                 try:
-                    self._apply_upload_result(key, path, row, df, changed, msg, error)
+                    self._apply_upload_result(key, source_path, row, df, changed, msg, error)
                 finally:
                     # Whatever happens while showing the result, the button must come back.
                     self._source_uploading.discard(key)
@@ -486,6 +545,10 @@ class SituationSourcesMixin:
             post_to_ui(self, apply_result)
 
         threading.Thread(target=worker, daemon=True, name=f"planning-upload-{key}").start()
+
+    def _queue_produzione_folder(self, folder):
+        """Shared entry point used by Overview and other PRODUZIONE buttons."""
+        self._queue_handle_upload("data_prod", str(folder))
 
     def _apply_upload_result(self, key, path, row, df, changed, msg, error):
         """Main-thread half of _queue_handle_upload: publish a finished background import."""

@@ -116,6 +116,7 @@ _REFERENCE_MAP_PATH = Path(__file__).resolve().parent.parent / "data" / "prezzi_
 _CATEGORY_OVERRIDES_PATH = APP_DATA_DIR / "settings" / "prezzi_category_overrides.json"
 MAX_CATEGORY_BACKUPS = 30
 _CATEGORY_ALIASES_PATH = APP_DATA_DIR / "settings" / "prezzi_category_aliases.json"
+_CATEGORY_UNASSIGNED_PATH = APP_DATA_DIR / "settings" / "prezzi_category_unassigned.json"
 
 
 def reference_map_fingerprint() -> tuple[int, int] | None:
@@ -142,6 +143,14 @@ def _category_overrides_fingerprint() -> tuple[int, int] | None:
 def _category_aliases_fingerprint() -> tuple[int, int] | None:
     try:
         stat = _CATEGORY_ALIASES_PATH.stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+def _category_unassigned_fingerprint() -> tuple[int, int] | None:
+    try:
+        stat = _CATEGORY_UNASSIGNED_PATH.stat()
     except OSError:
         return None
     return (stat.st_mtime_ns, stat.st_size)
@@ -177,6 +186,7 @@ def category_sources_fingerprint() -> tuple:
         reference_map_fingerprint(),
         _category_overrides_fingerprint(),
         _category_aliases_fingerprint(),
+        _category_unassigned_fingerprint(),
         _articoli_marca_fingerprint(),
     )
 
@@ -265,6 +275,62 @@ def _load_category_aliases() -> dict[str, str]:
     return aliases
 
 
+def _load_category_unassigned() -> set[str]:
+    """Articles deliberately removed from a category and sent to Category Review."""
+    path = _CATEGORY_UNASSIGNED_PATH
+    if not path.exists():
+        return set()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.error("Prezzi: couldn't load unassigned categories %s: %s", path, exc)
+        return set()
+    if not isinstance(raw, list):
+        logger.error("Prezzi: unassigned categories in %s must be a JSON list", path)
+        return set()
+    return {clean_text(article).upper() for article in raw if clean_text(article)}
+
+
+def load_category_unassigned() -> set[str]:
+    return _load_category_unassigned()
+
+
+def _save_category_unassigned(articles: set[str]) -> None:
+    path = _CATEGORY_UNASSIGNED_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(json.dumps(sorted(articles), ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def unassign_article(article: str) -> None:
+    """Remove an article's category and keep it in Category Review."""
+    article_key = clean_text(article).upper()
+    if not article_key:
+        raise ValueError("An article is required.")
+    overrides = _load_category_overrides()
+    if article_key in overrides:
+        del overrides[article_key]
+        path = _CATEGORY_OVERRIDES_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.tmp")
+        temporary.write_text(json.dumps(overrides, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+        temporary.replace(path)
+    unassigned = _load_category_unassigned()
+    unassigned.add(article_key)
+    _save_category_unassigned(unassigned)
+
+
+def clear_article_unassigned(article: str) -> None:
+    article_key = clean_text(article).upper()
+    if not article_key:
+        return
+    unassigned = _load_category_unassigned()
+    if article_key in unassigned:
+        unassigned.remove(article_key)
+        _save_category_unassigned(unassigned)
+
+
 def _resolve_category(category: str, aliases: dict[str, str] | None = None) -> str:
     current = _format_category(category)
     aliases = _load_category_aliases() if aliases is None else aliases
@@ -296,10 +362,11 @@ def _category_redirects_to_empty(category: str, aliases: dict[str, str]) -> bool
 def _effective_article_categories() -> dict[str, str]:
     aliases = _load_category_aliases()
     sources = _reference_category_map() | _load_category_overrides()
+    unassigned = _load_category_unassigned()
     return {
         article: resolved
         for article, category in sources.items()
-        if (resolved := _resolve_category(category, aliases))
+        if article not in unassigned and (resolved := _resolve_category(category, aliases))
     }
 
 
@@ -704,7 +771,8 @@ def enrich_categories(df: pd.DataFrame) -> pd.DataFrame:
         lambda article: _resolve_category(manual_overrides.get(article, ""), aliases)
     ).fillna("")
     out["CATEGORY"] = manual_categories.where(manual_categories.ne(""), out["CATEGORY"])
-    blocked_articles = article_keys.isin(removed_articles)
+    unassigned_articles = _load_category_unassigned()
+    blocked_articles = article_keys.isin(removed_articles | unassigned_articles)
     provided_removed = provided_category_raw.map(
         lambda value: _category_redirects_to_empty(value, aliases)
     )
@@ -796,6 +864,8 @@ def enrich_categories(df: pd.DataFrame) -> pd.DataFrame:
                 out["_CATEGORY_REVIEW"] = blocked_articles
         else:
             out["_CATEGORY_REVIEW"] = unknown_mask
+    out.loc[blocked_articles, "CATEGORY"] = ""
+    out.loc[blocked_articles, "_CATEGORY_REVIEW"] = True
     out["CATEGORY"] = out["CATEGORY"].map(lambda value: _resolve_category(value, aliases))
     return out
 

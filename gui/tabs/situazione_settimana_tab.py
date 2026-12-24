@@ -124,10 +124,28 @@ class SettimanaTab(ttk.Frame):
         loader_fn = data_loaders.load_produzione if key == "data_prod" else data_loaders.load_dfm
 
         def worker():
+            source_path = str(path)
+            merged_frame = None
             try:
-                df, errors = loader_fn(path)
+                if key == "data_prod" and Path(source_path).is_dir():
+                    from parsers.produzione_folder import merge_produzione_folder
+                    source_path, merged_frame, merge_summary = merge_produzione_folder(source_path)
+                    logger.info(
+                        "Weekly tab merged PRODUZIONE folder: %s file(s), %s sheet(s), %s expanded row(s)",
+                        merge_summary["files"], merge_summary["sheets"], merge_summary["rows"],
+                    )
+                df, errors = loader_fn(source_path)
                 if errors or df is None or df.empty:
                     raise ValueError("; ".join(errors) if errors else "The file is empty after filtering")
+                if merged_frame is not None:
+                    import utility.situazione_db as db
+                    db.save_frame_cache("produzione_merged", merged_frame, source_path=source_path)
+                    db.save_frame_cache("data_prod", df, source_path=source_path)
+                    db.save_upload(
+                        "data_prod", Path(source_path).name, len(df), "ok",
+                        f"✅ {len(df)} rows - {Path(source_path).name}", file_path=source_path,
+                    )
+                    save_source("data_prod", source_path)
                 error = None
             except Exception as exc:  # noqa: BLE001
                 df, error = None, exc
@@ -140,12 +158,12 @@ class SettimanaTab(ttk.Frame):
                     return
                 self.loaded_frames[key] = df
                 self.source_rows[key].set_status(True, f"✅ {len(df)} rows")
-                logger.info("Situazione Settimana: %s uploaded — %d rows (%s)", key, len(df), os.path.basename(path))
+                logger.info("Situazione Settimana: %s uploaded — %d rows (%s)", key, len(df), os.path.basename(source_path))
                 if key == "dfm":
-                    threading.Thread(target=self._save_shared_dfm, args=(path,), daemon=True,
+                    threading.Thread(target=self._save_shared_dfm, args=(source_path,), daemon=True,
                                      name="planning-weekly-dfm-index").start()
                 elif key == "data_prod":
-                    threading.Thread(target=self._save_shared_prod, args=(path,), daemon=True,
+                    threading.Thread(target=self._save_shared_prod, args=(source_path,), daemon=True,
                                      name="planning-weekly-prod-cache").start()
                 self._auto_calculate_if_ready()
 

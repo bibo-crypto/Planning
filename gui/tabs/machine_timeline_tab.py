@@ -85,6 +85,7 @@ class MachineTimelineTab(ttk.Frame):
         self._blocks = pd.DataFrame(columns=timeline.BLOCK_COLUMNS)
         self._rects: list[tuple[float, float, float, float, int]] = []
         self._pinned_left: datetime | None = None       # None = live (red line fixed)
+        self._frozen_now: datetime | None = None        # Stop Time toggle
         self._pph = self.ZOOMS["50%"]
         self._tip: tk.Toplevel | None = None
         self._tip_label: tk.Text | None = None
@@ -146,6 +147,8 @@ class MachineTimelineTab(ttk.Frame):
         zoom.bind("<<ComboboxSelected>>", lambda _e: self._set_zoom(self._zoom_var.get()))
         self._refresh_button = ttk.Button(controls, text="↻ Refresh", command=lambda: self.refresh_data(force=True))
         self._refresh_button.grid(row=0, column=8, padx=(4, 0))
+        self._stop_time_button = ttk.Button(controls, text="⏸ Stop Time", command=self._toggle_time, danger=False)
+        self._stop_time_button.grid(row=0, column=9, padx=(6, 0))
 
         self._file_area = ttk.Frame(bar)
         self._place_files_beside()
@@ -282,7 +285,7 @@ class MachineTimelineTab(ttk.Frame):
     def _draw(self) -> None:
         if not self.winfo_exists():
             return
-        now = datetime.now()
+        now = self._now()
         width = self._width()
         available_height = self._main.winfo_height()
         row_height = self._fit_row_height(available_height, len(self._machines))
@@ -555,7 +558,7 @@ class MachineTimelineTab(ttk.Frame):
 
     def _tooltip_text(self, pos: int) -> str:
         block = self._blocks.iloc[pos]
-        now = datetime.now()
+        now = self._now()
         status = timeline.block_status(block["start"], block["end"], now)
         lines = [
             block["label"] or block["bagno"],
@@ -625,7 +628,7 @@ class MachineTimelineTab(ttk.Frame):
 
     # ------------------------------------------------------------ navigation
     def _on_press(self, event) -> None:
-        now = datetime.now()
+        now = self._now()
         self._drag = (event.x, self._left_time(now, self._width()))
         self._hide_tip()
 
@@ -648,11 +651,11 @@ class MachineTimelineTab(ttk.Frame):
             self._shift_hours(-6 if event.delta > 0 else 6)
 
     def _shift_hours(self, hours: float) -> None:
-        self._pinned_left = self._left_time(datetime.now(), self._width()) + timedelta(hours=hours)
+        self._pinned_left = self._left_time(self._now(), self._width()) + timedelta(hours=hours)
         self._draw()
 
     def _set_zoom(self, name: str) -> None:
-        now = datetime.now()
+        now = self._now()
         width = self._width()
         if self._pinned_left is not None:                                # keep the centre of a free view
             centre = self._pinned_left + timedelta(hours=width / self._pph / 2)
@@ -700,7 +703,7 @@ class MachineTimelineTab(ttk.Frame):
     def _reveal(self, pos: int) -> None:
         """Scroll sideways only when the colour is not already fully on screen, then put the pointer on it."""
         block = self._blocks.iloc[pos]
-        now = datetime.now()
+        now = self._now()
         width = self._width()
         left = self._left_time(now, width)
         x1, x2 = self._x(block["start"], left), self._x(block["end"], left)
@@ -760,7 +763,7 @@ class MachineTimelineTab(ttk.Frame):
         situation = getattr(self.situazione_tab, "current_df", None)
         copertura = getattr(self.situazione_tab, "loaded_frames", {}).get("copertura")
         try:
-            self._blocks = timeline.build_blocks(situation, copertura, self._colors_df, datetime.now())
+            self._blocks = timeline.build_blocks(situation, copertura, self._colors_df, self._now())
         except Exception:  # noqa: BLE001 -- a bad row must not take the page down
             logger.exception("Machine timeline: could not build the blocks")
             self._blocks = pd.DataFrame(columns=timeline.BLOCK_COLUMNS)
@@ -783,7 +786,75 @@ class MachineTimelineTab(ttk.Frame):
         except Exception:  # noqa: BLE001
             logger.warning("Stored Produzione path could not be read", exc_info=True)
             path = ""
-        self._load_colors_from(path, force)
+        # A folder upload stores the folder path in SQLite. Resolve its merged
+        # workbook (or use the normalized snapshot) so Timeline also works
+        # after restarting the program.
+        if not path or not Path(path).is_file():
+            try:
+                from utility import situazione_db as db
+                cached_path = db.snapshot_meta("produzione_merged").get("source_path", "")
+                if cached_path and Path(cached_path).is_file():
+                    path = cached_path
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not resolve merged PRODUZIONE snapshot", exc_info=True)
+        if path and Path(path).is_file():
+            self._load_colors_from(path, force)
+        else:
+            self._load_colors_from_sqlite(force)
+
+    def _load_colors_from_sqlite(self, force: bool = False) -> None:
+        """Load Color RGB from the saved merged snapshot when its source folder is unavailable."""
+        try:
+            from utility import situazione_db as db
+            fingerprint = db.snapshot_fingerprint("produzione_merged")
+        except Exception:  # noqa: BLE001
+            fingerprint = ""
+        key = ("sqlite", fingerprint)
+        if not fingerprint or (key == self._colors_key and not force):
+            if not fingerprint:
+                self._colors_error = "Produzione data is not available in SQLite"
+            return
+        if getattr(self, "_colors_loading", None) == key:
+            return
+        self._colors_loading = key
+
+        def worker():
+            from calculate.machine_timeline import parse_rgb
+            try:
+                from utility import situazione_db as db
+                frame = db.load_frame_cache("produzione_merged")
+                if frame is None or frame.empty or "Partia Col" not in frame or "Color RGB" not in frame:
+                    raise ValueError("saved PRODUZIONE data has no Partia Col / Color RGB columns")
+
+                def column(*names):
+                    wanted = {str(name).strip().casefold() for name in names}
+                    found = next((c for c in frame.columns if str(c).strip().casefold() in wanted), None)
+                    return frame[found].fillna("").astype(str).str.strip() if found else pd.Series([""] * len(frame))
+
+                colors = pd.DataFrame({
+                    "partita": column("Partia Col"), "bagno": column("Bagno", "N. Bagno"),
+                    "codice": column("Codice"), "colore": column("Des.Colore", "Des. Colore", "Colore"),
+                    "rgb": [parse_rgb(value) for value in frame["Color RGB"]],
+                })
+                colors = colors[colors["rgb"].notna()].reset_index(drop=True)
+                errors = []
+            except Exception as exc:  # noqa: BLE001
+                colors, errors = None, [str(exc)]
+
+            def apply():
+                self._colors_loading = None
+                if errors or colors is None:
+                    self._colors_error = "Produzione: " + ("; ".join(errors) if errors else "no colours")
+                else:
+                    self._colors_error = "" if not colors.empty else "Produzione data has no readable Color RGB values"
+                    self._colors_df = colors
+                self._colors_key = key
+                self._signature = None
+                self.refresh_data()
+
+            post_to_ui(self, apply)
+
+        threading.Thread(target=worker, daemon=True, name="planning-timeline-sqlite-colours").start()
 
     def _load_colors_from(self, path: str, force: bool = False) -> None:
         if not path or not Path(path).is_file():
@@ -831,19 +902,31 @@ class MachineTimelineTab(ttk.Frame):
 
     def _choose_produzione(self) -> None:
         """Upload the Produzione export (same slot as Situazione's "Data prod.")."""
-        path = filedialog.askopenfilename(
+        choice = messagebox.askyesnocancel(
+            "Produzione upload",
+            "Do you want to upload the monthly PRODUZIONE folder?\n\nYes = folder, No = single file, Cancel = go back",
+            parent=self,
+        )
+        if choice is None:
+            return
+        path = filedialog.askdirectory(parent=self, title="Select PRODUZIONE folder") if choice else filedialog.askopenfilename(
             parent=self, title="PRODUZIONE file",
             filetypes=[("Excel files", "*.xlsx *.xlsm *.xls"), ("All files", "*.*")],
         )
         if not path:
             return
         try:
-            self.situazione_tab._queue_handle_upload("data_prod", path)   # also remembers the file for the other pages
+            if choice:
+                self.situazione_tab._queue_produzione_folder(path)
+            else:
+                self.situazione_tab._queue_handle_upload("data_prod", path)   # also remembers the file for the other pages
         except Exception:  # noqa: BLE001
             logger.exception("Machine timeline: Situazione could not take the Produzione file")
-            from parsers.prod_lookup import save_prod_cache
-            save_prod_cache(path)
-        self._load_colors_from(path, force=True)
+            if not choice:
+                from parsers.prod_lookup import save_prod_cache
+                save_prod_cache(path)
+        if not choice:
+            self._load_colors_from(path, force=True)
         self._poll_after_upload()
 
     def _choose_copertura(self) -> None:
@@ -874,12 +957,30 @@ class MachineTimelineTab(ttk.Frame):
 
     def _purge_expired(self) -> None:
         """Wipe the colours that left the timeline since the blocks were built (time moves on between data changes)."""
-        if not len(self._sorted_ends) or not timeline.block_expired(self._sorted_ends[0], datetime.now()):
+        if not len(self._sorted_ends) or not timeline.block_expired(self._sorted_ends[0], self._now()):
             return                                           # the oldest colour is still inside its week
-        self._blocks = timeline.drop_expired(self._blocks, datetime.now())
+        self._blocks = timeline.drop_expired(self._blocks, self._now())
         self._index_blocks()
         self._highlight = None
         self._hide_tip()
+
+    # ---------------------------------------------------------------- time / timer
+    def _now(self) -> datetime:
+        return self._frozen_now or datetime.now()
+
+    def _toggle_time(self) -> None:
+        if self._frozen_now is None:
+            self._frozen_now = datetime.now()
+            self._stop_time_button.configure(text="▶ Resume Time", danger=True)
+        else:
+            self.resume_time()
+
+    def resume_time(self) -> None:
+        """Return from the frozen clock to the real current time."""
+        self._frozen_now = None
+        self._stop_time_button.configure(text="⏸ Stop Time", danger=False)
+        self._signature = None
+        self.refresh_data(force=True)
 
     # ---------------------------------------------------------------- timer
     def _schedule_tick(self) -> None:

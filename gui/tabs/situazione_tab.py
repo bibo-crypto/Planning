@@ -120,7 +120,7 @@ class SourceRow(ttk.Frame):
         self.button = ttk.Button(
             self,
             text=button_name,
-            command=self._browse,
+            command=self._browse_produzione if key == "data_prod" else self._browse,
             width=6,
             min_width=88,
             font=("Segoe UI", 8, "bold"),
@@ -139,6 +139,21 @@ class SourceRow(ttk.Frame):
         if not path:
             return
         self.on_upload(self.key, path)
+
+    def _browse_produzione(self):
+        choice = messagebox.askyesnocancel(
+            "Produzione upload",
+            "Do you want to upload the monthly PRODUZIONE folder?\n\nYes = folder, No = single file, Cancel = go back",
+            parent=self,
+        )
+        if choice is None:
+            return
+        path = filedialog.askdirectory(parent=self, title="Select PRODUZIONE folder") if choice else filedialog.askopenfilename(
+            parent=self,
+            filetypes=[("Excel files", "*.xlsx *.xlsm *.xls"), ("All files", "*.*")],
+        )
+        if path:
+            self.on_upload(self.key, path)
 
     def set_status(self, ok, message):
         self.dot.config(fg="#2e7d32" if ok else "#c62828")

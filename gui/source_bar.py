@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import tkinter as tk
 import weakref
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 from typing import Callable, Iterable
 
 from utility import source_hub
@@ -92,12 +92,28 @@ class SourceBar(ttk.Frame):
     # ------------------------------------------------------------ actions
     def _pick(self, key: str) -> None:
         current = source_hub.stored_path(key)
-        path = filedialog.askopenfilename(
-            parent=self,
-            title=f"Select {source_hub.long_name(key)}",
-            initialdir=os.path.dirname(current) if current and os.path.isdir(os.path.dirname(current)) else None,
-            filetypes=[("Excel files", "*.xlsx *.xlsm *.xls"), ("All files", "*.*")],
-        )
+        if key == "produzione":
+            choice = messagebox.askyesnocancel(
+                "Produzione upload",
+                "Do you want to upload the monthly PRODUZIONE folder?\n\nYes = folder, No = single file, Cancel = go back",
+                parent=self,
+            )
+            if choice is None:
+                return
+            if choice:
+                path = filedialog.askdirectory(parent=self, title="Select PRODUZIONE folder")
+            else:
+                path = filedialog.askopenfilename(
+                    parent=self, title="Select PRODUZIONE file",
+                    filetypes=[("Excel files", "*.xlsx *.xlsm *.xls"), ("All files", "*.*")],
+                )
+        else:
+            path = filedialog.askopenfilename(
+                parent=self,
+                title=f"Select {source_hub.long_name(key)}",
+                initialdir=os.path.dirname(current) if current and os.path.isdir(os.path.dirname(current)) else None,
+                filetypes=[("Excel files", "*.xlsx *.xlsm *.xls"), ("All files", "*.*")],
+            )
         if not path:
             return
         self.set_busy(key, True)

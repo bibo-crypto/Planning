@@ -193,6 +193,7 @@ class MasterDataTab(ttk.Frame):
         self._category_tree.heading("articles", text="Articles")
         self._category_tree.column("articles", width=90, anchor="center")
         self._category_tree.grid(row=1, column=0, columnspan=3, sticky="nsew")
+        self._category_tree.bind("<Double-1>", self._open_category_articles)
         category_scroll = ttk.Scrollbar(frame, orient="vertical", command=self._category_tree.yview)
         category_scroll.grid(row=1, column=3, sticky="ns")
         self._category_tree.configure(yscrollcommand=category_scroll.set)
@@ -225,6 +226,121 @@ class MasterDataTab(ttk.Frame):
             row=5, column=0, sticky="w", pady=(6, 0))
         book.add(frame, text="Categories")
         self._refresh_category_management()
+
+    def _category_rows(self, category):
+        df = getattr(self._prezzi_tab, "prezzi_df", None)
+        if df is None or getattr(df, "empty", True) or not {"CLARTICOLO", "CATEGORY"}.issubset(df.columns):
+            return []
+        wanted = str(category).strip().casefold()
+        rows = []
+        seen = set()
+        for row in df.itertuples(index=False):
+            article = str(getattr(row, "CLARTICOLO", "") or "").strip().upper()
+            current = str(getattr(row, "CATEGORY", "") or "").strip()
+            if not article or article in seen or current.casefold() != wanted:
+                continue
+            seen.add(article)
+            rows.append((article, str(getattr(row, "DESCRIZARTICOLOLI", "") or "").strip(), current))
+        return rows
+
+    def _open_category_articles(self, _event=None):
+        selected = self._category_tree.selection()
+        if not selected:
+            return
+        category = selected[0]
+        win = tk.Toplevel(self)
+        keep_window_on_top(win)
+        win.title(f"Category articles - {category}")
+        win.transient(self)
+        bind_escape_to_close(win)
+        win.columnconfigure(0, weight=1)
+        win.rowconfigure(1, weight=1)
+        ttk.Label(win, text=f"Articles assigned to: {category}").grid(
+            row=0, column=0, columnspan=3, sticky="w", padx=10, pady=(10, 6)
+        )
+        tree = ttk.Treeview(win, columns=("articolo", "descrizione", "category"), show="headings", selectmode="browse")
+        for name, label, width in (("articolo", "Articolo", 150), ("descrizione", "Descrizione", 360), ("category", "Category", 220)):
+            tree.heading(name, text=label)
+            tree.column(name, width=width, anchor="w")
+        tree.grid(row=1, column=0, columnspan=3, sticky="nsew", padx=(10, 0))
+        scroll = ttk.Scrollbar(win, orient="vertical", command=tree.yview)
+        scroll.grid(row=1, column=3, sticky="ns", padx=(0, 10))
+        tree.configure(yscrollcommand=scroll.set)
+        article_var = tk.StringVar()
+        ttk.Label(win, text="Add an unassigned article:").grid(row=2, column=0, sticky="w", padx=10, pady=(8, 4))
+        article_entry = ttk.Entry(win, textvariable=article_var, width=30)
+        article_entry.grid(row=2, column=1, sticky="w", pady=(8, 4))
+        status = tk.StringVar()
+        ttk.Label(win, textvariable=status, foreground="#555").grid(row=3, column=0, columnspan=3, sticky="w", padx=10)
+
+        def refresh():
+            tree.delete(*tree.get_children())
+            for article, description, current in self._category_rows(category):
+                tree.insert("", "end", iid=article, values=(article, description, current))
+            status.set(f"{len(tree.get_children())} article(s) in this category.")
+
+        def add_article():
+            article = article_var.get().strip().upper()
+            if not article:
+                messagebox.showwarning("Article", "Enter an article code first.", parent=win)
+                return
+            df = getattr(self._prezzi_tab, "prezzi_df", None)
+            known = set()
+            if df is not None and "CLARTICOLO" in df.columns:
+                known = {str(value).strip().upper() for value in df["CLARTICOLO"].dropna() if str(value).strip()}
+            if article not in known:
+                messagebox.showwarning("Article", "This article was not found in the loaded Listini data.", parent=win)
+                return
+            current = prezzi_logic.category_for_article(article)
+            if current and current.casefold() != category.casefold():
+                messagebox.showwarning(
+                    "Category mismatch",
+                    f"Article {article} already belongs to '{current}'. It cannot be added to '{category}'.",
+                    parent=win,
+                )
+                return
+            if (current or "").casefold() == category.casefold():
+                messagebox.showinfo("Category", "This article is already in this category.", parent=win)
+                return
+            try:
+                prezzi_logic.clear_article_unassigned(article)
+                prezzi_logic.save_category_override(article, category)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Category", f"Couldn't add the article:\n{exc}", parent=win)
+                return
+            self._apply_category_change()
+            refresh()
+            article_var.set("")
+
+        def remove_article():
+            selected_article = tree.selection()
+            if not selected_article:
+                messagebox.showinfo("Article", "Select an article first.", parent=win)
+                return
+            article = selected_article[0]
+            if not messagebox.askyesno("Remove article", f"Remove {article} from '{category}' and send it to Category Review?", parent=win):
+                return
+            try:
+                prezzi_logic.unassign_article(article)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Category", f"Couldn't remove the article:\n{exc}", parent=win)
+                return
+            self._apply_category_change()
+            refresh()
+
+        def delete_category_from_window():
+            self._category_tree.selection_set(category)
+            self._delete_category()
+            if category not in {item[0] for item in self._category_tree.get_children()}:
+                win.destroy()
+
+        buttons = ttk.Frame(win)
+        buttons.grid(row=4, column=0, columnspan=3, sticky="w", padx=10, pady=10)
+        ttk.Button(buttons, text="Add article", command=add_article).pack(side="left", padx=(0, 6))
+        ttk.Button(buttons, text="Remove selected article", command=remove_article).pack(side="left", padx=(0, 6))
+        ttk.Button(buttons, text="Delete this category", command=delete_category_from_window).pack(side="left")
+        refresh()
+        article_entry.focus_set()
 
     def _refresh_category_management(self):
         if not hasattr(self, "_category_tree"):

@@ -295,6 +295,8 @@ class DataAnalysisTab(ttk.Frame):
         if insights.redye_signals:
             notes.append("Re-dye = " + "; ".join(f"{name} ({count:,})" for name, count in insights.redye_signals.items())
                          + (f". {insights.runs_blind_bath} blind baths (T.C) are not counted." if insights.runs_blind_bath else "."))
+        if insights.redye_kg_excluded:
+            notes.append(f"{insights.redye_kg_excluded:,.1f} kg from re-dye runs are excluded from production Kg totals (but remain in the Re-dye share).")
         if insights.water_rows_excluded:
             notes.append(f"{insights.water_rows_excluded:,} runs have no valid weight or water consumption and are left out of Water / kg.")
         if insights.water_rows_imputed:

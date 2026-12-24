@@ -78,6 +78,23 @@ def test_a_redye_is_a_ritintura_process_or_a_rework_flag(tmp_path):
     assert result.machines.loc["MC01", "redye_share"] == pytest.approx(2 / 8)
 
 
+def test_redye_weight_is_excluded_from_production_kg_but_kept_in_redye_share(tmp_path):
+    result = build(tmp_path, [run("MC01", kg=100), run("MC01", kg=10, redye=True)])
+
+    assert result.machines.loc["MC01", "kg"] == pytest.approx(100)
+    assert result.plant["kg"] == pytest.approx(100)
+    assert result.redye_kg_excluded == pytest.approx(10)
+    assert result.machines.loc["MC01", "redye_share"] == pytest.approx(0.5)
+
+
+def test_customer_variants_are_fuzzily_normalized_to_the_primary_customers():
+    assert insights.customer_group("SHARAB") == "SHARABATI"
+    assert insights.customer_group("NAGA TEX - ORD. 01") == "NAGA"
+    assert insights.customer_group("Albini Factory") == "MED"
+    assert insights.customer_group("ELVY PO 1519") == "ELVY"
+    assert insights.customer_group("ICA ORD. 08") == "ICA"
+
+
 def test_water_per_kg_is_total_water_over_total_kg_not_a_mean_of_ratios(tmp_path):
     result = build(tmp_path, [run("MC01", kg=10, water_per_kg=200), run("MC01", kg=990, water_per_kg=80)])
     assert result.machines.loc["MC01", "water_per_kg"] == pytest.approx((2000 + 79200) / 1000)
@@ -389,7 +406,7 @@ def test_every_machine_and_customer_has_its_figures_for_each_month_it_ran(tmp_pa
     result = build(tmp_path, two_month_rows())
     by_month = result.machines_by_month
     assert set(by_month.index) == {("2026-01", "MC01"), ("2026-01", "MC02"), ("2026-02", "MC01"), ("2026-02", "MC02")}
-    assert by_month.loc[("2026-01", "MC01"), "runs"] == 10 and by_month.loc[("2026-01", "MC01"), "kg"] == 1000
+    assert by_month.loc[("2026-01", "MC01"), "runs"] == 10 and by_month.loc[("2026-01", "MC01"), "kg"] == 800
     assert by_month.loc[("2026-01", "MC01"), "redye_share"] == pytest.approx(0.2) and by_month.loc[("2026-02", "MC01"), "redye_share"] == 0
     assert by_month.loc[("2026-02", "MC02"), "avg_kg"] == 70
     customers = result.customers_by_month

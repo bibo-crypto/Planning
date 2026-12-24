@@ -669,7 +669,7 @@ class OverviewTab(ttk.Frame):
     AUTO_REFRESH_MS = 5000
     CARD_GRID_COLUMNS = 20
 
-    def __init__(self, master, situazione_tab, magazino_tab, biglietti_tab=None, prezzi_tab=None, save_prefs=None, prefs=None, on_shared_cache_changed=None, settimana_tab=None, ensure_heavy_tabs=None):
+    def __init__(self, master, situazione_tab, magazino_tab, biglietti_tab=None, prezzi_tab=None, save_prefs=None, prefs=None, on_shared_cache_changed=None, settimana_tab=None, ensure_heavy_tabs=None, on_data_synced=None):
         """Create the Overview page, holding the other pages it summarises and synchronises (Situazione, Magazino, Create, Prezzi, weekly), then build the dashboard."""
         super().__init__(master)
         self.situazione_tab = situazione_tab
@@ -680,6 +680,7 @@ class OverviewTab(ttk.Frame):
         self._save_prefs = save_prefs
         self._prefs = prefs or {}
         self._on_shared_cache_changed = on_shared_cache_changed
+        self._on_data_synced = on_data_synced
         self._ensure_heavy_tabs = ensure_heavy_tabs
         p_dir = self._prefs.get("master_data_dir")
         self._data_folder = Path(p_dir) if p_dir and Path(p_dir).is_dir() else None
@@ -689,6 +690,10 @@ class OverviewTab(ttk.Frame):
         self._machine_schedule = None
         self._machine_schedule_signature = None
         self._finished_signature = None       # which colours had finished when the dashboard was last drawn
+        saved_produzione_folder = self._prefs.get("produzione_folder")
+        self._produzione_folder = Path(saved_produzione_folder) if saved_produzione_folder else None
+        if self._produzione_folder and not self._produzione_folder.is_dir():
+            self._produzione_folder = None
         self._build_ui()
         self.refresh(force=True)
         self._schedule_auto_refresh()
@@ -793,20 +798,37 @@ class OverviewTab(ttk.Frame):
         # ── Master Data Synchronization Card ──
         sync_frame = ttk.LabelFrame(self._body, text=" 📂 Master Data Synchronization (Update All Data) ", padding=(10, 5))
         sync_frame.pack(side="top", fill="x", padx=4, pady=(2, 4))
+        sync_frame.columnconfigure(0, weight=0)
         sync_frame.columnconfigure(1, weight=1)
+        sync_frame.columnconfigure(2, weight=0)
 
-        ttk.Button(sync_frame, text="📂  Upload All Data from Folder...", command=self._on_choose_data_folder, width=28).grid(row=0, column=0, sticky="w")
-
-        folder_text = str(self._data_folder) if self._data_folder else "No data folder selected"
+        folder_text = str(self._data_folder) if self._data_folder else "No master data folder selected"
         folder_color = "#111827" if self._data_folder else "grey"
         self._lbl_folder = ttk.Label(sync_frame, text=folder_text, foreground=folder_color, anchor="w")
-        self._lbl_folder.grid(row=0, column=1, sticky="ew", padx=(10, 10))
+        self._lbl_folder.grid(row=0, column=1, sticky="ew", padx=(12, 12), pady=2)
 
-        self._btn_sync = ttk.Button(sync_frame, text="🔄  Update All Data", command=self._on_sync_all_data, width=20)
-        self._btn_sync.grid(row=0, column=2, sticky="e")
+        production_text = (
+            str(self._produzione_folder) if self._produzione_folder
+            else "No PRODUZIONE folder selected"
+        )
+        production_color = "#111827" if self._produzione_folder else "grey"
+        self._lbl_produzione_folder = ttk.Label(sync_frame, text=production_text, foreground=production_color, anchor="w")
+        self._lbl_produzione_folder.grid(row=1, column=1, sticky="ew", padx=(12, 12), pady=2)
+
+        ttk.Button(
+            sync_frame, text="📅  Upload PRODUZIONE Folder...",
+            command=self._on_choose_produzione_folder, width=30,
+        ).grid(row=0, column=0, sticky="ew", padx=3, pady=2)
+        ttk.Button(
+            sync_frame, text="📂  Upload All Data from Folder...",
+            command=self._on_choose_data_folder, width=30,
+        ).grid(row=1, column=0, sticky="ew", padx=3, pady=2)
+
+        self._btn_sync = ttk.Button(sync_frame, text="🔄  Update All Data", command=self._on_sync_all_data, width=22)
+        self._btn_sync.grid(row=0, column=2, rowspan=2, sticky="nsew", padx=(8, 3), pady=2)
 
         sec_row = ttk.Frame(sync_frame)
-        sec_row.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(2, 0))
+        sec_row.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(2, 0))
         sec_row.columnconfigure(0, weight=1)
 
         self._lbl_sync_status = ttk.Label(sec_row, text="● Ready to sync", foreground="#2E7D32", font=("Segoe UI", 9))
@@ -823,6 +845,17 @@ class OverviewTab(ttk.Frame):
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+    def _on_choose_produzione_folder(self) -> None:
+        folder = filedialog.askdirectory(parent=self, title="Select folder containing monthly PRODUZIONE files")
+        if not folder:
+            return
+        self._produzione_folder = Path(folder).expanduser().resolve()
+        self._lbl_produzione_folder.config(text=str(self._produzione_folder), foreground="#111827")
+        self._prefs["produzione_folder"] = str(self._produzione_folder)
+        if self._save_prefs:
+            self._save_prefs(produzione_folder=str(self._produzione_folder))
+        self._lbl_sync_status.config(text="● Folders selected — press Update All Data", foreground="#1565C0")
+
     def on_shown(self) -> None:
         """Call this when the tab becomes visible — keeps it auto-fresh."""
         self._schedule_auto_refresh()
@@ -901,16 +934,6 @@ class OverviewTab(ttk.Frame):
         status line.  Order input files are never auto-selected here.
         """
         from tkinter import messagebox
-        # Master-data synchronization needs the Create/Order consumers. They
-        # are intentionally lazy at startup, so materialize them only for
-        # this operation instead of paying their parser/import cost on every
-        # application launch.
-        if self._ensure_heavy_tabs:
-            try:
-                self._ensure_heavy_tabs()
-            except Exception as exc:  # noqa: BLE001
-                messagebox.showerror("Startup", f"Could not prepare required pages:\n{exc}")
-                return
         # Reload the persisted value on every update click. This covers the
         # case where Overview was rebuilt or another tab replaced its prefs
         # mapping after the folder was selected.
@@ -920,11 +943,41 @@ class OverviewTab(ttk.Frame):
             if candidate.is_dir():
                 self._data_folder = candidate.resolve()
                 self._lbl_folder.config(text=str(self._data_folder), foreground="#111827")
+        saved_produzione_folder = load_settings().get("produzione_folder")
+        if saved_produzione_folder:
+            candidate = Path(str(saved_produzione_folder)).expanduser()
+            if candidate.is_dir():
+                self._produzione_folder = candidate.resolve()
+                self._lbl_produzione_folder.config(text=str(self._produzione_folder), foreground="#111827")
+
+        missing_paths = []
+        if not self._produzione_folder or not self._produzione_folder.is_dir():
+            missing_paths.append("PRODUZIONE folder")
         if not self._data_folder or not self._data_folder.is_dir():
+            missing_paths.append("master data folder")
+        if missing_paths:
             messagebox.showwarning(
-                "Data folder not selected",
-                "Select the master data folder first with Upload All Data from Folder.",
+                "Folders not selected",
+                "Select these folders first, then press Update All Data:\n- " + "\n- ".join(missing_paths),
             )
+            return
+
+        # Master-data synchronization needs the Create/Order consumers. They
+        # are intentionally lazy at startup, so materialize them only after
+        # both required folders have been validated.
+        if self._ensure_heavy_tabs:
+            try:
+                self._ensure_heavy_tabs()
+            except Exception as exc:  # noqa: BLE001
+                messagebox.showerror("Startup", f"Could not prepare required pages:\n{exc}")
+                return
+
+        # Selecting a folder never imports it. This is the single point that
+        # starts both the monthly PRODUZIONE merge and the master-data sync.
+        try:
+            self.situazione_tab._queue_produzione_folder(self._produzione_folder)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Produzione upload", f"Could not start the PRODUZIONE import:\n{exc}", parent=self)
             return
 
         self._btn_sync.config(state="disabled")
@@ -946,7 +999,10 @@ class OverviewTab(ttk.Frame):
                     self.prezzi_tab,
                     # Order input files belong to Create (EXCEL+Biglietti)
                     # and must never be auto-selected by Overview.
-                    skip_keys={"data_ordine", "dispo_bagno"},
+                    # PRODUZIONE is selected through its dedicated monthly
+                    # folder button and is queued above, so master_import must
+                    # not choose a random workbook from the other folder.
+                    skip_keys={"data_ordine", "dispo_bagno", "data_prod"},
                     settimana_tab=self.settimana_tab,
                 )
                 err = None
@@ -996,6 +1052,8 @@ class OverviewTab(ttk.Frame):
                     # those caches have had time to become available.
                     self.after(1000, self._refresh_shared_tabs)
 
+                self._wait_for_production_then_run_analysis()
+
                 msg_parts = []
                 if loaded:
                     msg_parts.append("✅ Successfully Loaded & Distributed:\n" + "\n".join(f"  • {item}" for item in loaded))
@@ -1009,6 +1067,19 @@ class OverviewTab(ttk.Frame):
             post_to_ui(self, apply_result)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _wait_for_production_then_run_analysis(self, attempt: int = 0) -> None:
+        """Run Data Analysis once the folder upload worker has published production."""
+        if not self._on_data_synced or not self.winfo_exists():
+            return
+        uploading = getattr(self.situazione_tab, "_source_uploading", set())
+        loaded = getattr(self.situazione_tab, "loaded_frames", {})
+        required = {"wincoint", "dfm", "data_prod", "copertura", "uscita", "qualita"}
+        if required.issubset(loaded) and not uploading.intersection(required):
+            self.after(100, self._on_data_synced)
+            return
+        if attempt < 120:
+            self.after(500, lambda: self._wait_for_production_then_run_analysis(attempt + 1))
 
     def _refresh_shared_tabs(self, attempt: int = 0) -> None:
         """Retry shared-source fan-out after background upload handlers finish."""

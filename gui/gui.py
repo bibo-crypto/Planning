@@ -34,6 +34,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -375,19 +376,31 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
 
     def _check_for_updates(self) -> None:
         """Check GitHub without delaying startup, then ask before updating."""
-        if not getattr(sys, "frozen", False):
-            return
         check_for_updates_async(
-            lambda release: post_to_ui(self, self._show_update_prompt, release),
+            lambda release: post_to_ui(self, self._show_update_prompt, release, retry_for=5.0),
             logger=logger,
         )
 
     def _show_update_prompt(self, release: ReleaseInfo | None) -> None:
-        """Ask whether to install a newer release (shows the versions and the first part of the release notes); does nothing when there is no release or no installer."""
+        """Ask about a newer release, or offer its page when automatic install is unavailable."""
         if release is None or not self.winfo_exists():
             return
         notes = release.notes[:800] + ("…" if len(release.notes) > 800 else "")
-        if not release.installer_url:
+        if not getattr(sys, "frozen", False) or not release.installer_url:
+            answer = messagebox.askyesno(
+                "Planning update available",
+                f"A new version of Planning is available.\n\n"
+                f"Current version: {APP_VERSION}\nNew version: {release.version}\n\n"
+                f"{notes}\n\n"
+                "The automatic installer is available only in the installed Windows version.\n"
+                "Open the release page to download the update?",
+                parent=self,
+            )
+            if answer:
+                try:
+                    webbrowser.open(release.page_url)
+                except Exception:  # noqa: BLE001 -- opening a browser must not break Planning
+                    logger.warning("Could not open the Planning release page", exc_info=True)
             return
         answer = messagebox.askyesno(
             "Planning update available",
@@ -532,8 +545,12 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         marks["tab_imports"] = time.perf_counter()
 
         def startup_step(text: str) -> None:
+            # Do not force a complete Tk layout pass while the page tree is
+            # still being constructed.  Each update_idletasks() here walks
+            # every widget already created; with the full notebook that turns
+            # the progress messages into several expensive full redraws.
+            # Tk will paint the last message as soon as _build_ui returns.
             self._startup_label.config(text=text)
-            self.update_idletasks()
 
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=0)   # notification bar
@@ -807,7 +824,7 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
             ),
         )
 
-        lazy_page(
+        self._data_analysis_placeholder = lazy_page(
             notebook,
             "Data Analysis",
             lambda ph: build_into(
@@ -871,12 +888,16 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
             on_shared_cache_changed=self._on_shared_cache_changed,
             settimana_tab=getattr(self, "_settimana_tab", None),
             ensure_heavy_tabs=_ensure_heavy_tabs,
+            on_data_synced=self._run_data_analysis_after_sync,
         )
         notebook.insert(0, self._overview_tab, text="📊 Overview")
         from gui.source_bar import attach_to_top
         attach_to_top(self._overview_tab, self._source_bar(self._overview_tab, "overview"))
         # make every path store agree (a file uploaded on one page is then known to all of them)
         self.after(1500, lambda: source_hub.reconcile_paths())
+        # Restore the two analysis pages from SQLite shortly after the window
+        # is painted; no new upload is required to rebuild them.
+        self.after(2500, self._build_saved_analysis_pages)
 
         # Machine Timeline: OrgaTEX-style Gantt of the dyeing machines (built from
         # Copertura + Situazione + the Produzione colours). Clicking a machine name
@@ -985,6 +1006,33 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         for book, tab_id in path:
             book.select(tab_id)
         return True
+
+    def _run_data_analysis_after_sync(self) -> None:
+        """Build Data Analysis lazily and start it after Overview finishes syncing sources."""
+        try:
+            if getattr(self, "_timeline_tab", None) is not None:
+                self._timeline_tab.resume_time()
+            placeholder = self._data_analysis_placeholder
+            lazy = self._lazy_builders.get(str(placeholder))
+            if lazy is not None:
+                lazy[1](lazy[0])
+            tab = getattr(self, "_data_analysis_tab", None)
+            if tab is not None and tab.winfo_exists():
+                tab.start()
+        except Exception:  # noqa: BLE001 -- auto-analysis must not break a completed upload
+            logger.exception("Could not auto-run Data Analysis after Overview synchronization")
+
+    def _build_saved_analysis_pages(self) -> None:
+        """Refresh Timeline and run Data Analysis from persisted source snapshots on startup."""
+        try:
+            if getattr(self, "_timeline_tab", None) is not None:
+                self._timeline_tab.refresh_data(force=True)
+            from utility import situazione_db as db
+            saved_production = db.get_upload("data_prod")
+            if saved_production and saved_production.get("status") in {"ok", "success", ""}:
+                self._run_data_analysis_after_sync()
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not rebuild analysis pages from SQLite at startup")
 
     def _focus_page_text_input(self, notebook: ttk.Notebook) -> None:
         """Place the caret in the first editable input on the active page."""
