@@ -1,15 +1,15 @@
-# tests — SUCCESS
+# tests — FAILURE
 
-- commit: `2965790` on `main` — Merge pull request #3 from bibo-crypto/fix/remove-stale-biglietti-tes…
-- run: https://github.com/bibo-crypto/Planning/actions/runs/51441335090
-- event: push   |   report written: 2026-12-23 21:30 UTC
+- commit: `1200a3e` on `main` — Add production folder import and improve planning analysis
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51634139409
+- event: push   |   report written: 2026-12-24 17:32 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | success | - |
-| pytest (3.14) | success | - |
+| pytest (3.12) | failure | Run pytest and write JUnit XML |
+| pytest (3.14) | failure | Run pytest and write JUnit XML |
 
 ## pytest
 
