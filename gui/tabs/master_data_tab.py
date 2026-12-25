@@ -303,7 +303,6 @@ class MasterDataTab(ttk.Frame):
                 messagebox.showinfo("Category", "This article is already in this category.", parent=win)
                 return
             try:
-                prezzi_logic.clear_article_unassigned(article)
                 prezzi_logic.save_category_override(article, category)
             except (OSError, ValueError) as exc:
                 messagebox.showerror("Category", f"Couldn't add the article:\n{exc}", parent=win)
@@ -331,7 +330,7 @@ class MasterDataTab(ttk.Frame):
         def delete_category_from_window():
             self._category_tree.selection_set(category)
             self._delete_category()
-            if category not in {item[0] for item in self._category_tree.get_children()}:
+            if category not in self._category_tree.get_children():
                 win.destroy()
 
         buttons = ttk.Frame(win)

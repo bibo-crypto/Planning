@@ -434,10 +434,10 @@ class SituationSourcesMixin:
         msg = f"✅ {len(df)} rows - {source_path.name}"
         self.source_rows["data_prod"].set_status(True, f"✅ {len(df)} rows")
         db.save_upload("data_prod", source_path.name, len(df), "ok", msg, file_path=str(source_path))
-    def _save_shared_prod(self, path):
+    def _save_shared_prod(self, path, source_folder=None):
         """Update the shared Produzione cache when Situazione is the upload source."""
         try:
-            save_prod_cache(Path(path))
+            save_prod_cache(Path(path), source_folder=source_folder)
             self._shared_prod_path = str(Path(path))
             self._shared_sync_attempted_path = ""
             if self._on_shared_cache_changed:
@@ -465,7 +465,9 @@ class SituationSourcesMixin:
             merged_internal = None
             try:
                 if key == "data_prod" and os.path.isdir(source_path):
-                    from parsers.produzione_folder import merge_produzione_folder_incremental
+                    from parsers.produzione_folder import (
+                        OUTPUT_NAME, decode_cached_rows, merge_produzione_folder_incremental)
+                    from utility.utils import APP_DATA_DIR
                     from utility.situazione_db import load_frame_cache
 
                     produzione_folder_path = source_path
@@ -475,12 +477,15 @@ class SituationSourcesMixin:
                         previous_payload = json.loads(previous.get("data_json") or "{}")
                     except (TypeError, ValueError, json.JSONDecodeError):
                         previous_payload = {}
-                    cached_internal = load_frame_cache("produzione_folder_rows")
+                    cached_internal = decode_cached_rows(load_frame_cache("produzione_folder_rows_v2"))
 
                     previous_folder = str(Path(previous_payload.get("folder", "")).expanduser().resolve())
                     current_folder = str(Path(produzione_folder_path).expanduser().resolve())
 
-                    if previous_folder != current_folder:
+                    # "Nothing changed" is only usable while what it would reuse still exists.
+                    reusable = (load_frame_cache(key) is not None
+                                and (Path(APP_DATA_DIR) / "cache" / OUTPUT_NAME).is_file())
+                    if previous_folder != current_folder or not reusable:
                         cached_internal = None
                         previous_files = []
                     else:
@@ -511,7 +516,10 @@ class SituationSourcesMixin:
                     raise ValueError("; ".join(errors) if errors else "The file is empty after filtering")
                 if merged_frame is not None and produzione_changed:
                     db.save_frame_cache("produzione_merged", merged_frame, source_path=source_path)
-                    db.save_frame_cache("produzione_folder_rows", merged_internal, source_path=source_path)
+                    from parsers.produzione_folder import encode_cached_rows
+                    db.save_frame_cache("produzione_folder_rows_v2", encode_cached_rows(merged_internal),
+                                        source_path=source_path)
+                    db.delete_frame_cache("produzione_folder_rows")   # older snapshot that lost the cell types
                 changed = db.save_frame_cache(key, df, source_path=source_path)
                 if produzione_changed:
                     _store_production_analysis(key, source_path)
@@ -535,7 +543,8 @@ class SituationSourcesMixin:
 
             def apply_result():
                 try:
-                    self._apply_upload_result(key, source_path, row, df, changed, msg, error)
+                    self._apply_upload_result(key, source_path, row, df, changed, msg, error,
+                                              source_folder=produzione_folder_path)
                 finally:
                     # Whatever happens while showing the result, the button must come back.
                     self._source_uploading.discard(key)
@@ -550,7 +559,7 @@ class SituationSourcesMixin:
         """Shared entry point used by Overview and other PRODUZIONE buttons."""
         self._queue_handle_upload("data_prod", str(folder))
 
-    def _apply_upload_result(self, key, path, row, df, changed, msg, error):
+    def _apply_upload_result(self, key, path, row, df, changed, msg, error, source_folder=None):
         """Main-thread half of _queue_handle_upload: publish a finished background import."""
         if error is not None:
             if row:
@@ -724,7 +733,10 @@ class SituationSourcesMixin:
         if key == "dfm":
             self._save_shared_dfm(display_path)
         if key == "data_prod":
-            self._save_shared_prod(display_path)
+            if source_folder is None:
+                self._save_shared_prod(display_path)
+            else:
+                self._save_shared_prod(display_path, source_folder=source_folder)
         # Every successful individual upload becomes available to all pages.
         save_source(key, display_path)
         logger.info("Situazione: %s uploaded — %d rows (%s)", key, len(df), os.path.basename(display_path))

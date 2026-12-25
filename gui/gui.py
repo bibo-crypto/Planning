@@ -1178,7 +1178,13 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
             status = self._upload_status_text(key)
             failed = status.startswith("❌") or not source_hub.is_ready(key)
             if not failed:
-                source_hub.mirror_path(key, path)
+                # A Produzione folder is already normalized by Situazione and its
+                # shared cache contains both the merged file and the original
+                # folder.  Mirroring the dialog's original directory here would
+                # overwrite that cache with a directory as ``source_path`` and
+                # lose the folder link used by Overview's Upload PRODUZIONE Folder.
+                if not (key == "produzione" and os.path.isdir(path)):
+                    source_hub.mirror_path(key, path)
                 self._on_shared_cache_changed()
             else:
                 logger.warning("Upload of %s (%s) did not complete: %s", key, os.path.basename(path), status or "not stored")

@@ -515,6 +515,8 @@ def save_category_override(article: str, category: str) -> None:
         encoding="utf-8",
     )
     temporary.replace(path)
+    # Assigning a category (from any screen) ends an earlier "removed from category".
+    clear_article_unassigned(article_key)
 
 
 def remove_category_override(article: str) -> None:

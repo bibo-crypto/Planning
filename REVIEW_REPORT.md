@@ -1,3 +1,52 @@
+# تعديلات 25-12-2026: زرارا الفولدر وقواعد إعادة الصباغة
+
+- Overview: زر Upload All Data بقى في سطر مسار الـ Master Data، وزر Upload PRODUZIONE بقى في سطر مسار PRODUZIONE.
+- Data Analysis > Production: ست قواعد بـ checkbox (L، ‏RI، ‏AR، ‏AY، ‏Ritintura/Ritinto، ‏Rilavorazione)، كلها معلّمة افتراضيًا. التغيير يعيد حساب الصفحة والتصدير فورًا. الاختيار يبقى طوال فتح البرنامج فقط. قائمة Findings تستخدم كل القواعد.
+- الملفات: gui/tabs/overview_tab.py, gui/tabs/data_analysis_tab.py, calculate/analysis/insights.py, calculate/analysis/settings.py, tests/test_redye_rule_checkboxes.py.
+- الاختبارات (Linux): 1677 ناجح و7 متخطيين. لم يتم اختبار Windows أو EXE.
+- ملاحظة قديمة لم أغيرها: Consume acqua في سطر All months يشمل إعادة الصباغة، وفي الشهور والماكينات لا يشملها.
+
+---
+
+# مراجعة 25-12-2026: استيراد فولدر PRODUZIONE (فوق commit 1200a3e)
+
+## حالة المستودع قبل الإصلاح
+- 1655 اختبار ناجح و2 فاشلين و7 متخطيين (Linux، Python 3.12). وكان workflow ‏tests فاشل على GitHub لنفس الـ commit.
+
+## ما تم إصلاحه
+| الأهمية | المشكلة | الأثر | الملف |
+|---|---|---|---|
+| عالية | رفع الفولدر من تاب Settimana كان يكتب جدول الأسبوع فوق البيانات المشتركة data_prod | تلف بيانات Situazione / Overview | gui/tabs/situazione_settimana_tab.py |
+| عالية | ملف قفل Excel ‏(~$) داخل الفولدر يوقف الاستيراد كله | فشل الرفع والملف مفتوح | parsers/produzione_folder.py |
+| عالية | الصفوف المحفوظة في SQLite ترجع التواريخ والأوقات نصوصًا | أنواع أعمدة خاطئة في الملف المدمج بعد ثاني رفع | parsers/produzione_folder.py, gui/tabs/situazione_sources.py |
+| عالية | صنف اتشال من فئة ثم اتحطت له فئة من Category Review يفضل بدون فئة | الفئة لا تظهر ولا تُستخدم | calculate/prezzi.py |
+| متوسطة | إضافة عمود جديد في كل ملفات الإنتاج توقف الاستيراد للأبد | رفض كل رفع جديد | parsers/produzione_folder.py |
+| متوسطة | AHMED / AMERICANA تتصنف MED / ICA | أرقام العملاء في Data Analysis خاطئة | calculate/analysis/insights.py |
+| متوسطة | نافذة أصناف الفئة تقفل حتى لو ألغيت الحذف | إزعاج | gui/tabs/master_data_tab.py |
+| متوسطة | زر Stop Time ينزل إطار الملفات لسطر ثانٍ على عرض 1000 | اختبار فاشل | gui/tabs/machine_timeline_tab.py |
+| منخفضة | خطأ قراءة snapshot بدون تسجيل | اختبار فاشل | gui/tabs/machine_timeline_tab.py |
+| منخفضة | الملف المدمج المفقود لا يُعاد بناؤه، وبارتيتا رقمية تصبح ".0"، ووزن مثل 1,234.5 يُقرأ 1.234 | حالات طرفية | parsers/produzione_folder.py, situazione_sources.py |
+| منخفضة | Data Analysis يبطل انتظار الاستيراد بعد 60 ثانية | لا يعمل تلقائيًا مع فولدر كبير | gui/tabs/overview_tab.py |
+
+## الاختبارات بعد الإصلاح
+- 1671 اختبار على 4 دفعات: 1670 ناجح، و7 متخطيين إضافيين. فشل واحد في اختبار توقيت (1.09 ثانية والحد 1.0) تحت الحمل المتوازي، ونجح عند تشغيل ملفه وحده.
+- 14 اختبار جديد: tests/test_review_fixes_produzione.py و tests/test_review_fixes_produzione_upload.py.
+- تشغيل البرنامج من المصدر تحت شاشة افتراضية: ظهر "Planning started: all pages built".
+
+## لم يتم اختباره
+- Windows و Python 3.14.
+- بناء EXE (PyInstaller) والمثبت والتحديث.
+- ملفات PRODUZIONE الحقيقية (الاختبارات بملفات مصنوعة).
+
+## ملاحظات لم أغيرها
+- Update All Data أصبح يشترط اختيار فولدر PRODUZIONE، فلا يعمل لمن يرفع ملفًا واحدًا فقط.
+- أي شيت اسمه ليس تاريخًا داخل ملفات الفولدر يوقف الاستيراد.
+- تاب Settimana يدمج الفولدر كاملًا كل مرة (ليس تدريجيًا).
+- bibo-crypto-planning-diagram.png (‏3.7 ميجا) مرفوع في جذر المشروع، ربما بالخطأ.
+- رقم الإصدار ومنطق التحديث لم يتغيرا.
+
+---
+
 # Planning — Engineering Review and Release Preparation
 
 Review date: 2026-11-16. Basis: the project as pushed in commit `8cb47a1` (main) plus the changes listed in section 3.

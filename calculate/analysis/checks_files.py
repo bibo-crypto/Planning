@@ -100,6 +100,59 @@ def _severity_by_share(count: int, total: int, settings: AnalysisSettings) -> Se
 # ---------------------------------------------------------------------------
 def check_duplicate_rows(table: RawTable, settings: AnalysisSettings) -> list[Finding]:
     frame = table.frame
+    if table.key == "listini":
+        # LISTINI is an extracted table.  The useful duplicate identity is the
+        # business key used by the price screen, not every cell in the export
+        # row (exports often differ in metadata while representing the same
+        # article/colour/level/price record).
+        article = table.column("CLARTICOLO")
+        colour = table.column("CLCOLORE")
+        level = table.column("LIVELLOLPZ")
+        price_column = table.column("PREZZOLPZ")
+        if all((article, colour, level, price_column)):
+            duplicate_key = pd.DataFrame({
+                "Articolo": to_text(frame[article]),
+                "Code": to_text(frame[colour]),
+                "Lvl": to_text(frame[level]),
+                "Prezzo": to_text(frame[price_column]),
+            }, index=frame.index)
+            duplicate_key = duplicate_key.replace({"nan": "", "nat": ""})
+            has_identity = duplicate_key[["Articolo", "Lvl", "Prezzo"]].ne("").all(axis=1)
+            duplicated = duplicate_key.duplicated(keep="first") & has_identity
+            count = int(duplicated.sum())
+            if count:
+                first_seen: dict[tuple, int] = {}
+                lines, items = [], []
+                for index, values in duplicate_key.loc[duplicate_key.index].iterrows():
+                    key = tuple(values)
+                    first_seen.setdefault(key, index)
+                for index in frame.index[duplicated]:
+                    values = duplicate_key.loc[index]
+                    first = first_seen[tuple(values)]
+                    row = table.excel_row(index)
+                    first_row = table.excel_row(first)
+                    label = (f"Articolo {values['Articolo']} / Code {values['Code']} / "
+                             f"Lvl {values['Lvl']} / Prezzo {values['Prezzo']}")
+                    lines.append(f"{label}: row {row} repeats row {first_row}")
+                    items.append({
+                        "Code": values["Code"],
+                        "Articolo": values["Articolo"],
+                        "Lvl": values["Lvl"],
+                        "Prezzo": values["Prezzo"],
+                        "Excel row": row,
+                        "Repeats row": first_row,
+                        "Suggested fix": f"Delete the duplicate system record from row {row}; keep row {first_row}",
+                    })
+                share = count / max(len(frame), 1)
+                return [Finding(
+                    check="listini.duplicate_rows", area=AREA, source="listini",
+                    severity=_severity_by_share(count, len(frame), settings),
+                    title=f"{table.path.name}: {_n(count, 'duplicate Listini row')} ({share:.1%})",
+                    detail=("These Listini records have the same Articolo, colour Code, Lvl and Prezzo. "
+                            "The Excel row is shown only as a reference; remove the duplicate record from the system."),
+                    action="Delete the duplicate Listini record in the system and keep the first record shown.",
+                    count=count, examples=Examples.of(lines, items), page="Prezzi",
+                )]
     duplicated = frame.duplicated(keep="first")
     count = int(duplicated.sum())
     if not count:

@@ -30,6 +30,7 @@ class AnalysisSettings:
     month_redye_points: float = 0.02        # ... and at least this many points above it
     soon_days: int = 14                     # an order due within this many days is "due soon"
     redye_codice_suffixes: tuple = ("RI", "AR", "AY")   # a Codice ending like this is a re-dye (also without a new Dispo)
+    redye_disabled_rules: tuple = ()        # re-dye rules switched off on the Production page (insights.redye_rule_keys)
     blind_bath_suffix: str = "T.C"          # a Codice ending like this is a blind bath: neither production nor re-dye
 
 

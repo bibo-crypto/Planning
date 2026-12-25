@@ -125,6 +125,7 @@ class SettimanaTab(ttk.Frame):
 
         def worker():
             source_path = str(path)
+            produzione_folder_path = source_path if key == "data_prod" and Path(source_path).is_dir() else None
             merged_frame = None
             try:
                 if key == "data_prod" and Path(source_path).is_dir():
@@ -140,12 +141,19 @@ class SettimanaTab(ttk.Frame):
                 if merged_frame is not None:
                     import utility.situazione_db as db
                     db.save_frame_cache("produzione_merged", merged_frame, source_path=source_path)
-                    db.save_frame_cache("data_prod", df, source_path=source_path)
-                    db.save_upload(
-                        "data_prod", Path(source_path).name, len(df), "ok",
-                        f"✅ {len(df)} rows - {Path(source_path).name}", file_path=source_path,
-                    )
-                    save_source("data_prod", source_path)
+                    # The shared "data_prod" snapshot has its own layout (partita, end_prod) that
+                    # Situazione and Overview read; this page's weekly frame must never replace it.
+                    shared, shared_errors = data_loaders.load_data_prod(source_path)
+                    if shared_errors or shared is None or shared.empty:
+                        logger.warning("Shared production data not updated from the folder: %s",
+                                       "; ".join(shared_errors) or "no rows")
+                    else:
+                        db.save_frame_cache("data_prod", shared, source_path=source_path)
+                        db.save_upload(
+                            "data_prod", Path(source_path).name, len(shared), "ok",
+                            f"✅ {len(shared)} rows - {Path(source_path).name}", file_path=source_path,
+                        )
+                        save_source("data_prod", source_path)
                 error = None
             except Exception as exc:  # noqa: BLE001
                 df, error = None, exc
@@ -163,7 +171,8 @@ class SettimanaTab(ttk.Frame):
                     threading.Thread(target=self._save_shared_dfm, args=(source_path,), daemon=True,
                                      name="planning-weekly-dfm-index").start()
                 elif key == "data_prod":
-                    threading.Thread(target=self._save_shared_prod, args=(source_path,), daemon=True,
+                    threading.Thread(target=self._save_shared_prod,
+                                     args=(source_path, produzione_folder_path), daemon=True,
                                      name="planning-weekly-prod-cache").start()
                 self._auto_calculate_if_ready()
 
@@ -295,9 +304,9 @@ class SettimanaTab(ttk.Frame):
         self._shared_prod_path = str(source_path_obj)
         self.source_rows["data_prod"].set_status(True, f"✅ {len(df)} rows")
 
-    def _save_shared_prod(self, path):
+    def _save_shared_prod(self, path, source_folder=None):
         try:
-            save_prod_cache(Path(path))
+            save_prod_cache(Path(path), source_folder=source_folder)
             from calculate.analysis import production_store
             production_store.refresh_from_file(path)      # the Data Analysis copy of the figures (never raises)
             save_source("data_prod", path)

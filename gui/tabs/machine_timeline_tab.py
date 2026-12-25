@@ -474,7 +474,7 @@ class MachineTimelineTab(ttk.Frame):
 
     # --------------------------------------------------------- top row fitting
     # (padding added to the text of every button | width of the Search box | show the "Search:" / "Zoom:" captions)
-    _DENSITIES = ((None, 18, True), (24, 12, True), (14, 8, False))
+    _DENSITIES = ((None, 18, True), (24, 12, True), (10, 6, False))
 
     def _place_files_beside(self) -> None:
         self._file_area.grid(row=0, column=1, sticky="e", padx=(12, 0), pady=0)
@@ -496,6 +496,8 @@ class MachineTimelineTab(ttk.Frame):
         for button in self._squeezable(self._controls) + self._squeezable(self._file_area):
             button.set_density(padding)
         self._search_entry.configure(width=search_width)
+        self._captions = captions
+        self._label_time_button()
         for label in (self._search_label, self._zoom_label):
             if captions:
                 label.grid()
@@ -508,6 +510,11 @@ class MachineTimelineTab(ttk.Frame):
         if self._fit_job is not None:
             self.after_cancel(self._fit_job)
         self._fit_job = self.after(30, self._fit_top_row)
+
+    def _schedule_fit_again(self) -> None:
+        """A caption changed width: measure the top row again even though the window did not resize."""
+        self._fit_width = None
+        self._schedule_fit()
 
     def _fit_top_row(self) -> None:
         """Put the buttons and the files frame on one row, as roomy as the window allows."""
@@ -808,6 +815,7 @@ class MachineTimelineTab(ttk.Frame):
             from utility import situazione_db as db
             fingerprint = db.snapshot_fingerprint("produzione_merged")
         except Exception:  # noqa: BLE001
+            logger.warning("Could not read the saved PRODUZIONE snapshot", exc_info=True)
             fingerprint = ""
         key = ("sqlite", fingerprint)
         if not fingerprint or (key == self._colors_key and not force):
@@ -968,17 +976,26 @@ class MachineTimelineTab(ttk.Frame):
     def _now(self) -> datetime:
         return self._frozen_now or datetime.now()
 
+    def _label_time_button(self) -> None:
+        """Full caption when there is room, the symbol alone at the tightest size."""
+        frozen = self._frozen_now is not None
+        symbol, words = ("▶", "Resume Time") if frozen else ("⏸", "Stop Time")
+        text = f"{symbol} {words}" if getattr(self, "_captions", True) else symbol
+        self._stop_time_button.configure(text=text, danger=frozen)
+
     def _toggle_time(self) -> None:
         if self._frozen_now is None:
             self._frozen_now = datetime.now()
-            self._stop_time_button.configure(text="▶ Resume Time", danger=True)
+            self._label_time_button()
+            self._schedule_fit_again()
         else:
             self.resume_time()
 
     def resume_time(self) -> None:
         """Return from the frozen clock to the real current time."""
         self._frozen_now = None
-        self._stop_time_button.configure(text="⏸ Stop Time", danger=False)
+        self._label_time_button()
+        self._schedule_fit_again()
         self._signature = None
         self.refresh_data(force=True)
 

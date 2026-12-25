@@ -691,8 +691,13 @@ class OverviewTab(ttk.Frame):
         self._machine_schedule_signature = None
         self._finished_signature = None       # which colours had finished when the dashboard was last drawn
         saved_produzione_folder = self._prefs.get("produzione_folder")
+        from parsers.prod_lookup import load_prod_cache
+        prod_cache = load_prod_cache()
+        if prod_cache.get("source_path") or prod_cache.get("source_folder"):
+            saved_produzione_folder = (prod_cache.get("source_folder")
+                                       or prod_cache.get("source_path", ""))
         self._produzione_folder = Path(saved_produzione_folder) if saved_produzione_folder else None
-        if self._produzione_folder and not self._produzione_folder.is_dir():
+        if self._produzione_folder and not self._produzione_folder.exists():
             self._produzione_folder = None
         self._build_ui()
         self.refresh(force=True)
@@ -809,7 +814,7 @@ class OverviewTab(ttk.Frame):
 
         production_text = (
             str(self._produzione_folder) if self._produzione_folder
-            else "No PRODUZIONE folder selected"
+            else "No PRODUZIONE file or folder selected"
         )
         production_color = "#111827" if self._produzione_folder else "grey"
         self._lbl_produzione_folder = ttk.Label(sync_frame, text=production_text, foreground=production_color, anchor="w")
@@ -818,11 +823,11 @@ class OverviewTab(ttk.Frame):
         ttk.Button(
             sync_frame, text="📅  Upload PRODUZIONE Folder...",
             command=self._on_choose_produzione_folder, width=30,
-        ).grid(row=0, column=0, sticky="ew", padx=3, pady=2)
+        ).grid(row=1, column=0, sticky="ew", padx=3, pady=2)
         ttk.Button(
             sync_frame, text="📂  Upload All Data from Folder...",
             command=self._on_choose_data_folder, width=30,
-        ).grid(row=1, column=0, sticky="ew", padx=3, pady=2)
+        ).grid(row=0, column=0, sticky="ew", padx=3, pady=2)
 
         self._btn_sync = ttk.Button(sync_frame, text="🔄  Update All Data", command=self._on_sync_all_data, width=22)
         self._btn_sync.grid(row=0, column=2, rowspan=2, sticky="nsew", padx=(8, 3), pady=2)
@@ -850,6 +855,8 @@ class OverviewTab(ttk.Frame):
         if not folder:
             return
         self._produzione_folder = Path(folder).expanduser().resolve()
+        from parsers.prod_lookup import save_prod_folder
+        save_prod_folder(self._produzione_folder)
         self._lbl_produzione_folder.config(text=str(self._produzione_folder), foreground="#111827")
         self._prefs["produzione_folder"] = str(self._produzione_folder)
         if self._save_prefs:
@@ -944,15 +951,20 @@ class OverviewTab(ttk.Frame):
                 self._data_folder = candidate.resolve()
                 self._lbl_folder.config(text=str(self._data_folder), foreground="#111827")
         saved_produzione_folder = load_settings().get("produzione_folder")
+        from parsers.prod_lookup import load_prod_cache
+        prod_cache = load_prod_cache()
+        if prod_cache.get("source_path") or prod_cache.get("source_folder"):
+            saved_produzione_folder = (prod_cache.get("source_folder")
+                                       or prod_cache.get("source_path", ""))
         if saved_produzione_folder:
             candidate = Path(str(saved_produzione_folder)).expanduser()
-            if candidate.is_dir():
+            if candidate.exists():
                 self._produzione_folder = candidate.resolve()
                 self._lbl_produzione_folder.config(text=str(self._produzione_folder), foreground="#111827")
 
         missing_paths = []
-        if not self._produzione_folder or not self._produzione_folder.is_dir():
-            missing_paths.append("PRODUZIONE folder")
+        if not self._produzione_folder or not self._produzione_folder.exists():
+            missing_paths.append("PRODUZIONE file or folder")
         if not self._data_folder or not self._data_folder.is_dir():
             missing_paths.append("master data folder")
         if missing_paths:
@@ -975,7 +987,10 @@ class OverviewTab(ttk.Frame):
         # Selecting a folder never imports it. This is the single point that
         # starts both the monthly PRODUZIONE merge and the master-data sync.
         try:
-            self.situazione_tab._queue_produzione_folder(self._produzione_folder)
+            if self._produzione_folder.is_dir():
+                self.situazione_tab._queue_produzione_folder(self._produzione_folder)
+            else:
+                self.situazione_tab._queue_handle_upload("data_prod", str(self._produzione_folder))
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("Produzione upload", f"Could not start the PRODUZIONE import:\n{exc}", parent=self)
             return
@@ -1078,7 +1093,7 @@ class OverviewTab(ttk.Frame):
         if required.issubset(loaded) and not uploading.intersection(required):
             self.after(100, self._on_data_synced)
             return
-        if attempt < 120:
+        if attempt < 1200:      # up to 10 minutes: a first import of many monthly workbooks is slow
             self.after(500, lambda: self._wait_for_production_then_run_analysis(attempt + 1))
 
     def _refresh_shared_tabs(self, attempt: int = 0) -> None:

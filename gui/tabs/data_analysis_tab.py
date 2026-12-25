@@ -17,6 +17,8 @@ import pandas as pd
 from calculate.analysis.engine import run_analysis
 from calculate.analysis.extract import safe_file_name, write_finding_workbook
 from calculate.analysis.findings import AnalysisReport, Finding, Severity
+from calculate.analysis.insights import insights_from_runs
+from calculate.analysis.settings import make as make_settings
 from gui.tree_fit import fit_columns
 from utility.ui_thread import post_to_ui
 from utility.utils import logger
@@ -142,8 +144,16 @@ class DataAnalysisTab(ttk.Frame):
         page = ttk.Frame(self.pages)
         self.pages.add(page, text="Production")
         self.production_note = tk.StringVar(value="Run the analysis to see the production figures.")
-        ttk.Label(page, textvariable=self.production_note, wraplength=1100, justify="left").pack(
-            side="top", fill="x", padx=6, pady=(6, 4))
+        header = ttk.Frame(page)
+        header.pack(side="top", fill="x", padx=6, pady=(6, 4))
+        self.redye_frame = ttk.LabelFrame(header, text=" Re-dye rules ", padding=(8, 2))
+        self.redye_frame.pack(side="left", anchor="n", padx=(0, 10))
+        ttk.Label(self.redye_frame, text="Run the analysis first.").grid(row=0, column=0, sticky="w")
+        self._redye_vars: dict[str, tk.BooleanVar] = {}
+        self._redye_off: set[str] = set()                     # kept while the program is open
+        note = ttk.Label(header, textvariable=self.production_note, wraplength=750, justify="left")
+        note.pack(side="left", fill="x", expand=True, anchor="n")
+        note.bind("<Configure>", lambda e: note.configure(wraplength=max(e.width - 4, 200)))
         panes = ttk.PanedWindow(page, orient="horizontal")
         panes.pack(side="top", fill="both", expand=True, pady=(2, 0))
         left = ttk.Frame(panes)
@@ -279,6 +289,7 @@ class DataAnalysisTab(ttk.Frame):
             self.customer_title.set("Customers")
             return
         self._insights = insights
+        self._fill_redye_rules(insights)
         first = f"{insights.first_start:%d/%m/%Y}" if insights.first_start is not None else "?"
         last = f"{insights.last_start:%d/%m/%Y}" if insights.last_start is not None else "?"
         notes = [f"{insights.runs_used:,} runs from {first} to {last}; {insights.runs_with_times:,} have a theoretical and an actual time "
@@ -292,6 +303,9 @@ class DataAnalysisTab(ttk.Frame):
         if insights.alarms_recorded_from:
             notes.append(f"Alarm and manual-operation counts are averaged only over the months the machines logged them "
                          f"(from {insights.alarms_recorded_from}).")
+        if not all(enabled for *_rule, enabled in insights.redye_rules):
+            notes.append("Some re-dye rules are switched off: their runs count as normal production here and in the "
+                         "export. The findings list still uses all the rules.")
         if insights.redye_signals:
             notes.append("Re-dye = " + "; ".join(f"{name} ({count:,})" for name, count in insights.redye_signals.items())
                          + (f". {insights.runs_blind_bath} blind baths (T.C) are not counted." if insights.runs_blind_bath else "."))
@@ -324,6 +338,38 @@ class DataAnalysisTab(ttk.Frame):
         self.apply_sort(self.month_tree)
         self._fit_table_columns(self.month_tree)
         self.month_tree.selection_set(overall)                # shows the whole period; the handler fills the other two tables
+
+    # ------------------------------------------------------------------ re-dye rules
+    def _fill_redye_rules(self, insights) -> None:
+        """One checkbox per rule, each on its own row, with the number of runs the rule marks."""
+        for child in self.redye_frame.winfo_children():
+            child.destroy()
+        self._redye_vars = {}
+        for row, (key, label, count, enabled) in enumerate(insights.redye_rules):
+            variable = tk.BooleanVar(master=self, value=enabled)
+            self._redye_vars[key] = variable
+            ttk.Checkbutton(self.redye_frame, text=f"{label}  ({count:,})", variable=variable,
+                            command=self._on_redye_rules_changed).grid(row=row, column=0, sticky="w")
+
+    def _on_redye_rules_changed(self) -> None:
+        """Recompute the Production figures (and what Export writes) with the ticked rules only."""
+        if self._insights is None or self._insights.runs is None:
+            return
+        self._redye_off = {key for key, variable in self._redye_vars.items() if not variable.get()}
+        selection = self.month_tree.selection()
+        month = self._month_keys.get(selection[0]) if selection else None
+        insights = self._apply_redye_choice(self._insights)
+        self.report.insights = insights
+        self._fill_production(insights, self.report.insights_origin)
+        for item, key in self._month_keys.items():
+            if key == month:
+                self.month_tree.selection_set(item)
+
+    def _apply_redye_choice(self, insights):
+        if insights is None or insights.runs is None:
+            return insights
+        settings = make_settings(redye_disabled_rules=tuple(sorted(self._redye_off)))
+        return insights_from_runs(insights.runs, settings)
 
     def _on_month_selected(self, _event=None) -> None:
         selection = self.month_tree.selection()
@@ -445,6 +491,8 @@ class DataAnalysisTab(ttk.Frame):
             f"{len(report.checks_run)} checks ran in {took:.0f}s"
             + (f"; {skipped} could not run (listed below)" if skipped else "") + stamp
         )
+        if self._redye_off:                        # a new run keeps the boxes the person had unticked
+            report.insights = self._apply_redye_choice(report.insights)
         self._fill_production(getattr(report, "insights", None), getattr(report, "insights_origin", ""))
         self._fill_tree()
 

@@ -110,6 +110,24 @@ def test_twelve_duplicate_rows_are_twelve_items_with_the_row_to_delete(tmp_path)
     assert found.items[0] == {"Excel row": 3, "Repeats row": 2, FIX_COLUMN: "Delete row 3: it repeats row 2"}
 
 
+def test_listini_duplicate_rows_show_article_code_level_and_price(tmp_path):
+    header = ["LISTINOLPZ", "ARTICOLOLPZ", "CLARTICOLO", "LIVELLOLPZ", "CLCOLORE",
+              "DATAINIZIOVAL", "DATAFINEVAL", "PREZZOLPZ"]
+    rows = [
+        header,
+        ["9001", "A1", "A1", "00", "007", "01/04/2026", "", 3.0],
+        ["9001", "A1", "A1", "00", "007", "02/04/2026", "", 3.0],
+        ["9001", "A1", "A1", "00", "007", "01/04/2026", "", 3.5],
+    ]
+    found = checks_files.check_duplicate_rows(workbook_table(tmp_path, "listini", rows, "L.xlsx"), SETTINGS)[0]
+    assert found.count == 1
+    assert found.items[0]["Code"] == "007"
+    assert found.items[0]["Articolo"] == "A1"
+    assert found.items[0]["Lvl"] == "00"
+    assert found.items[0]["Prezzo"] == "3.0"
+    assert (found.items[0]["Excel row"], found.items[0]["Repeats row"]) == (3, 2)
+
+
 def test_every_price_conflict_is_an_item_with_its_excel_rows(tmp_path):
     header = ["LISTINOLPZ", "ARTICOLOLPZ", "CLARTICOLO", "LIVELLOLPZ", "CLCOLORE", "DATAINIZIOVAL", "DATAFINEVAL", "PREZZOLPZ"]
     rows = [header]

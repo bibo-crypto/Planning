@@ -38,6 +38,9 @@ class ProductionInsights:
     water_rows_excluded: int = 0    # runs with no valid weight or no valid water consumption: left out of Water / kg
     water_rows_imputed: int = 0     # zero Consume acqua cells filled with the machine/Codice median
     redye_signals: dict[str, int] = field(default_factory=dict)   # how many runs each re-dye signal marks
+    # every re-dye rule on its own: (key, label, runs it marks, switched on)
+    redye_rules: list[tuple[str, str, int, bool]] = field(default_factory=list)
+    runs: pd.DataFrame | None = None   # the per-run frame, kept so the page can recompute with other rules
     alarms_recorded_from: str | None = None   # first month in which the machines logged alarms (earlier months read 0)
     plant: dict[str, float] = field(default_factory=dict)
     machines: pd.DataFrame = field(default_factory=pd.DataFrame)
@@ -86,13 +89,15 @@ def customer_group(name: str) -> str:
         return "SHARABATI"
     if "NAGA" in compact_key:
         return "NAGA"
-    if "ALBINI" in compact_key or "MED" in compact_key:
+    # MED and ICA are matched as whole words: as substrings they would also catch AHMED or AMERICA.
+    words = compact.split()
+    if "ALBINI" in compact_key or any(re.fullmatch(r"MED\d*", word) for word in words):
         return "MED"
     if "ELV" in compact_key:
         return "ELVY"
     if "ENVA" in compact_key:
         return "ENVA"
-    if "ICA" in compact_key:
+    if any(re.fullmatch(r"ICA\d*", word) for word in words):
         return "ICA"
     compact_tokens = set(compact.split())
     for canonical_name in ("SHARABATI", "SHARBATI", "ELVY", "ELV", "ENVA", "NAGATEX", "NAGA", "ICA", "MED", "ALBINI"):
@@ -209,6 +214,18 @@ def build_production_insights(table: RawTable, settings: AnalysisSettings) -> Pr
     return insights_from_runs(runs, settings) if runs is not None else None
 
 
+def _redye_rules(used: pd.DataFrame, order: pd.Series, code: pd.Series,
+                 settings: AnalysisSettings) -> dict[str, tuple[str, pd.Series]]:
+    """key -> (label, which runs it marks) for every rule that makes a run a re-dye."""
+    rules = {"order_l": ("Ordine starts with L (official re-dye, own Dispo)", order.str.startswith("L"))}
+    for suffix in settings.redye_codice_suffixes:
+        rules[f"codice:{suffix}"] = (f"Codice ends in {suffix}", code.str.endswith(suffix))
+    rules["process"] = ("Process type Ritintura / Ritinto",
+                        used["process"].fillna("").astype(str).str.casefold().str.startswith("ritint"))
+    rules["rework"] = ("Rilavorazione flag", pd.to_numeric(used["rework"], errors="coerce").fillna(0) > 0)
+    return rules
+
+
 def insights_from_runs(runs: pd.DataFrame, settings: AnalysisSettings) -> ProductionInsights | None:
     """The production figures from the per-run frame of ``prepare_runs`` (read from the file or from SQLite)."""
     unusable = runs["unusable"].astype(bool)
@@ -224,12 +241,17 @@ def insights_from_runs(runs: pd.DataFrame, settings: AnalysisSettings) -> Produc
     data["rebuilt"] = data["rebuilt"].astype(bool)
     data["over"] = data["act"] - data["theo"]
     order, code = used["ordine"].fillna("").astype(str), used["codice"].fillna("").astype(str)
-    signals = {
-        "Ordine starts with L": order.str.startswith("L"),
-        "Codice ends in " + "/".join(settings.redye_codice_suffixes): code.str.endswith(tuple(settings.redye_codice_suffixes)),
-        "Process type Ritintura / Ritinto": used["process"].fillna("").astype(str).str.casefold().str.startswith("ritint"),
-        "Rilavorazione flag": pd.to_numeric(used["rework"], errors="coerce").fillna(0) > 0,
-    }
+    rules = _redye_rules(used, order, code, settings)
+    off = set(settings.redye_disabled_rules)
+    suffixes = [s for s in settings.redye_codice_suffixes if f"codice:{s}" not in off]
+    signals = {}
+    if "order_l" not in off:
+        signals["Ordine starts with L"] = rules["order_l"][1]
+    if suffixes:
+        signals["Codice ends in " + "/".join(suffixes)] = code.str.endswith(tuple(suffixes))
+    for key in ("process", "rework"):
+        if key not in off:
+            signals[rules[key][0]] = rules[key][1]
     blind = code.str.endswith(settings.blind_bath_suffix.upper())
     redye = pd.Series(False, index=used.index)
     for signal in signals.values():
@@ -279,6 +301,9 @@ def insights_from_runs(runs: pd.DataFrame, settings: AnalysisSettings) -> Produc
         water_rows_imputed=int(water_imputed.sum()),
         redye_kg_excluded=float(data.loc[data["redye"].fillna(False).astype(bool), "kg"].sum()),
         redye_signals={name: int((signal & ~blind).loc[data.index].sum()) for name, signal in signals.items()},
+        redye_rules=[(key, label, int((mask & ~blind).loc[data.index].sum()), key not in off)
+                     for key, (label, mask) in rules.items()],
+        runs=runs,
         alarms_recorded_from=str(alarms_from) if alarms_from is not None else None,
     )
     result.plant = {

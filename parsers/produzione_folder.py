@@ -59,6 +59,10 @@ def _number(value) -> float:
         return 0.0
     # Match the VBA Val(Replace(value, ",", ".")) intent, while also
     # accepting a normal Excel numeric string with a thousands separator.
+    if "," in text and "." in text:
+        # Both separators: the right-most one is the decimal point, the other groups thousands.
+        group = "," if text.rfind(".") > text.rfind(",") else "."
+        text = text.replace(group, "")
     text = text.replace(",", ".")
     try:
         return float(text)
@@ -120,7 +124,10 @@ def _expand_rows(rows: list[list], headers: list[str], sheet_date: date) -> list
         if _is_blank(values[partia_index]):
             # The macro removes rows whose column E is empty.
             continue
-        partia = str(values[partia_index]).strip()
+        raw_partia = values[partia_index]
+        if isinstance(raw_partia, float) and raw_partia.is_integer():
+            raw_partia = int(raw_partia)          # a number cell must not become "159679.0"
+        partia = str(raw_partia).strip()
         pieces = [piece.strip() for piece in partia.split("-")]
         pieces = [piece for piece in pieces if piece]
         if not pieces:
@@ -148,9 +155,63 @@ def _expand_rows(rows: list[list], headers: list[str], sheet_date: date) -> list
     return output
 
 
+_TAG = "\x1f"
+
+
+def _encode_cell(value):
+    """A date/time/duration cell as tagged text, so the JSON snapshot can give the same type back."""
+    if value is pd.NaT:
+        return None
+    if isinstance(value, datetime):
+        return f"{_TAG}dt:{value.isoformat()}"
+    if isinstance(value, date):
+        return f"{_TAG}d:{value.isoformat()}"
+    if isinstance(value, time):
+        return f"{_TAG}t:{value.isoformat()}"
+    if isinstance(value, timedelta):
+        return f"{_TAG}td:{value.total_seconds()}"
+    return value
+
+
+def _decode_cell(value):
+    if not isinstance(value, str) or not value.startswith(_TAG):
+        return value
+    kind, _, text = value[1:].partition(":")
+    if kind == "dt":
+        return datetime.fromisoformat(text)
+    if kind == "d":
+        return date.fromisoformat(text)
+    if kind == "t":
+        return time.fromisoformat(text)
+    if kind == "td":
+        return timedelta(seconds=float(text))
+    return value
+
+
+def _map_object_columns(frame: pd.DataFrame, convert) -> pd.DataFrame:
+    out = frame.copy()
+    for column in out.columns:
+        # duration columns (timedelta64) are not restored by the snapshot either
+        if out[column].dtype == object or out[column].dtype.kind == "m":
+            out[column] = pd.Series([convert(v) for v in out[column]], index=out.index, dtype=object)
+    return out
+
+
+def encode_cached_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    """Prepare the internal rows for the SQLite snapshot (see :func:`decode_cached_rows`)."""
+    return _map_object_columns(frame, _encode_cell)
+
+
+def decode_cached_rows(frame: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Undo :func:`encode_cached_rows` after loading the snapshot."""
+    return None if frame is None else _map_object_columns(frame, _decode_cell)
+
+
 def _workbooks(folder: Path) -> list[Path]:
     files = sorted(
-        (path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in {".xlsx", ".xlsm"}),
+        (path for path in folder.iterdir()
+         # "~$name.xlsx" is the lock file Excel keeps beside an open workbook; it is not a workbook.
+         if path.is_file() and path.suffix.lower() in {".xlsx", ".xlsm"} and not path.name.startswith("~$")),
         key=lambda path: (path.name.casefold(), path.name),
     )
     if not files:
@@ -343,14 +404,16 @@ def merge_produzione_folder_incremental(
         }, manifest, False
 
     headers = None
-    if cache_ok:
-        cached_headers = [column for column in cached_rows.columns
-                          if column not in {INTERNAL_SOURCE_COLUMN, INTERNAL_SHEET_COLUMN}]
-        headers = [str(column) for column in cached_headers if str(column) != "Sheet Date"]
     unchanged_names = {
         name for name, item in new_manifest.items()
         if old_manifest.get(name) == item
     }
+    # The cached column layout only matters when cached rows are reused.  When every workbook changed
+    # (for example the export gained a column) the new files define the layout.
+    if cache_ok and unchanged_names:
+        cached_headers = [column for column in cached_rows.columns
+                          if column not in {INTERNAL_SOURCE_COLUMN, INTERNAL_SHEET_COLUMN}]
+        headers = [str(column) for column in cached_headers if str(column) != "Sheet Date"]
     chunks = []
     if cache_ok and unchanged_names:
         chunks.append(cached_rows[cached_rows[INTERNAL_SOURCE_COLUMN].isin(unchanged_names)].copy())

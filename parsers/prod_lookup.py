@@ -18,13 +18,14 @@ from utility.utils import APP_DATA_DIR, logger
 CACHE_FILE = APP_DATA_DIR / "settings" / "prod_file_cache.json"
 
 
-def save_prod_cache(source_path: Path | str) -> None:
-    """Remember where the Produzione file was last uploaded from."""
+def save_prod_cache(source_path: Path | str, source_folder: Path | str | None = None) -> None:
+    """Remember the shared Produzione file and, for folder uploads, its folder."""
     try:
         CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {
             "source_file": Path(source_path).name,
             "source_path": str(source_path),
+            "source_folder": str(source_folder) if source_folder else "",
             "loaded_at": datetime.now().isoformat(timespec="seconds"),
         }
         CACHE_FILE.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -39,19 +40,44 @@ def save_prod_cache(source_path: Path | str) -> None:
         logger.debug("parsers.prod_lookup.save_prod_cache: ignored %r", _ignored)
 
 
+def save_prod_folder(folder: Path | str) -> None:
+    """Share a selected Produzione folder while retaining the current file, if any."""
+    folder = Path(folder).expanduser().resolve()
+    if not folder.is_dir():
+        return
+    cache = load_prod_cache()
+    source_path = str(cache.get("source_path") or "")
+    if source_path and Path(source_path).is_file():
+        save_prod_cache(source_path, folder)
+        return
+    try:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CACHE_FILE.write_text(json.dumps({
+            "source_file": "",
+            "source_path": "",
+            "source_folder": str(folder),
+            "loaded_at": datetime.now().isoformat(timespec="seconds"),
+        }, ensure_ascii=False), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not save Produzione folder cache: %s", exc, exc_info=True)
+
+
 def load_prod_cache() -> dict[str, Any]:
     """
     Load the cached Produzione file location from disk.
     Returns {"source_file": "", "source_path": "", "loaded_at": ""} if no
     cache exists yet or it can't be read.
     """
-    empty: dict[str, Any] = {"source_file": "", "source_path": "", "loaded_at": ""}
+    empty: dict[str, Any] = {"source_file": "", "source_path": "", "source_folder": "", "loaded_at": ""}
     try:
         if CACHE_FILE.is_file():
             data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 sp = data.get("source_path", "")
+                folder = data.get("source_folder", "")
                 if sp and Path(sp).is_file():
+                    return data
+                if folder and Path(folder).is_dir():
                     return data
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not load Produzione file cache: %s", exc, exc_info=True)
