@@ -1,8 +1,8 @@
 # tests — FAILURE
 
-- commit: `1200a3e` on `main` — Add production folder import and improve planning analysis
-- run: https://github.com/bibo-crypto/Planning/actions/runs/51634139409
-- event: push   |   report written: 2026-12-24 17:32 UTC
+- commit: `a55dfc4` on `main` — update(produzione-folder, checks-files, data-analysis): 3 added, 578 …
+- run: https://github.com/bibo-crypto/Planning/actions/runs/51854627026
+- event: push   |   report written: 2026-12-25 22:09 UTC
 
 ## Jobs
 
