@@ -131,6 +131,7 @@ class SettimanaTab(ttk.Frame):
                 if key == "data_prod" and Path(source_path).is_dir():
                     from parsers.produzione_folder import merge_produzione_folder
                     source_path, merged_frame, merge_summary = merge_produzione_folder(source_path)
+                    source_path = str(source_path)   # SQLite cannot store a Path: the upload failed half way
                     logger.info(
                         "Weekly tab merged PRODUZIONE folder: %s file(s), %s sheet(s), %s expanded row(s)",
                         merge_summary["files"], merge_summary["sheets"], merge_summary["rows"],
@@ -313,7 +314,7 @@ class SettimanaTab(ttk.Frame):
             save_source("produzione", path)
             self._shared_prod_path = str(Path(path))
             if self._on_shared_cache_changed:
-                self._on_shared_cache_changed()
+                post_to_ui(self, self._on_shared_cache_changed)   # this runs on a worker thread
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not update shared Produzione reference: %s", exc, exc_info=True)
 

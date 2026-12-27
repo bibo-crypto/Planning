@@ -285,13 +285,16 @@ def merge_produzione_folder(folder: str | Path, output_path: str | Path | None =
     destination = Path(output_path) if output_path else Path(APP_DATA_DIR) / "cache" / OUTPUT_NAME
     destination.parent.mkdir(parents=True, exist_ok=True)
     temp_path = destination.with_name(destination.name + ".tmp")
-    workbook = Workbook(write_only=True)
-    sheet = workbook.create_sheet("Merged Data")
-    sheet.append(output_headers)
-    for row in frame.itertuples(index=False, name=None):
-        sheet.append([None if _is_blank(value) else value for value in row])
-    workbook.save(temp_path)
-    temp_path.replace(destination)
+    try:
+        workbook = Workbook(write_only=True)
+        sheet = workbook.create_sheet("Merged Data")
+        sheet.append(output_headers)
+        for row in frame.itertuples(index=False, name=None):
+            sheet.append([None if _is_blank(value) else value for value in row])
+        workbook.save(temp_path)
+        temp_path.replace(destination)
+    finally:
+        temp_path.unlink(missing_ok=True)     # left over only when saving or replacing failed
 
     summary = {
         "files": len(files),
@@ -355,13 +358,16 @@ def _read_produzione_workbook(path: Path, expected_headers: list[str] | None = N
 def _write_merged_workbook(destination: Path, frame: pd.DataFrame, headers: list[str]) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temp_path = destination.with_name(destination.name + ".tmp")
-    workbook = Workbook(write_only=True)
-    sheet = workbook.create_sheet("Merged Data")
-    sheet.append(headers)
-    for row in frame.itertuples(index=False, name=None):
-        sheet.append([None if _is_blank(value) else value for value in row])
-    workbook.save(temp_path)
-    temp_path.replace(destination)
+    try:
+        workbook = Workbook(write_only=True)
+        sheet = workbook.create_sheet("Merged Data")
+        sheet.append(headers)
+        for row in frame.itertuples(index=False, name=None):
+            sheet.append([None if _is_blank(value) else value for value in row])
+        workbook.save(temp_path)
+        temp_path.replace(destination)
+    finally:
+        temp_path.unlink(missing_ok=True)     # left over only when saving or replacing failed
 
 
 def merge_produzione_folder_incremental(

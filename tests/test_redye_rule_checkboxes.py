@@ -24,7 +24,7 @@ def _runs():
     (("rework",), 0.6, 200.0),                      # D3 becomes production, L2 is still a re-dye by its L
     (("order_l",), 0.6, 200.0),
     (("codice:RI",), 0.6, 200.0),
-    (("order_l", "codice:RI", "codice:AR", "codice:AY", "process", "rework"), 0.0, 500.0),
+    (("order_l", "codice:RI", "rework"), 0.0, 500.0),
 ])
 def test_switched_off_rules_do_not_make_a_run_a_redye(off, share, kg):
     result = insights.insights_from_runs(_runs(), make(redye_disabled_rules=off))
@@ -47,7 +47,7 @@ def test_unticking_a_box_updates_the_page_and_the_export_data():
         tab = DataAnalysisTab(root)
         tab.report = types.SimpleNamespace(insights=insights.insights_from_runs(_runs(), make()), insights_origin="")
         tab._fill_production(tab.report.insights)
-        assert all(variable.get() for variable in tab._redye_vars.values()) and len(tab._redye_vars) == 6
+        assert all(variable.get() for variable in tab._redye_vars.values()) and len(tab._redye_vars) == 3
 
         tab._redye_vars["rework"].set(False)
         tab._on_redye_rules_changed()

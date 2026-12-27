@@ -109,14 +109,15 @@ def read_table(key: str, path: str | os.PathLike) -> RawTable:
     """
     hints = HEADER_HINTS[key]
     path = Path(path)
-    workbook = pd.ExcelFile(path)
-    chosen = None
-    for sheet in workbook.sheet_names:
-        raw = workbook.parse(sheet, header=None)
-        row, hits = _find_header(raw, hints)
-        if row >= 0 and hits >= _needed_hits(hints):
-            chosen = (sheet, raw, row)
-            break
+    # Closed here: an open handle makes Windows refuse to replace the file (PRODUZIONE_MERGED.xlsx).
+    with pd.ExcelFile(path) as workbook:
+        chosen = None
+        for sheet in workbook.sheet_names:
+            raw = workbook.parse(sheet, header=None)
+            row, hits = _find_header(raw, hints)
+            if row >= 0 and hits >= _needed_hits(hints):
+                chosen = (sheet, raw, row)
+                break
     if chosen is None:
         raise ValueError(f"no header row of the {key} table was found in {path.name}")
     sheet, raw, header_row = chosen

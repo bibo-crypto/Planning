@@ -22,7 +22,7 @@ def run(machine, over=0, theo=600, alarms=10, kg=100, water_per_kg=80, redye=Fal
         rgb="RGB(1/2/3)", actual=True, code="C"):
     start = start or dt.datetime(2026, 5, 4, 8, 0)
     return [machine, kg, start.strftime("%d.%m.%y %I:%M:%S %p"), minutes(theo), minutes(theo + over) if actual else None,
-            alarms, 2, kg * water_per_kg, "Ritintura [2]" if redye else "Nuovo [1]", 0, customer, rgb, "P", code,
+            alarms, 2, kg * water_per_kg, "Ritintura [2]" if redye else "Nuovo [1]", 1 if redye else 0, customer, rgb, "P", code,
             (start + dt.timedelta(hours=9)).strftime("%d.%m.%y %I:%M:%S %p")]
 
 

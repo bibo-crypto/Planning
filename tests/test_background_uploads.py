@@ -190,7 +190,7 @@ def test_dfm_and_produzione_uploads_also_update_their_shared_reference(env):
     host._queue_handle_upload("data_prod", "Prod.xlsx")
     host.drain()
 
-    assert calls == [("dfm", "DFM.xlsx"), ("prod", "Prod.xlsx")]
+    assert sorted(calls) == [("dfm", "DFM.xlsx"), ("prod", "Prod.xlsx")]
 
 
 # ---------------------------------------------------------------- Articoli and Listini

@@ -67,9 +67,10 @@ def _job_rows(meta: dict) -> list[dict]:
 
 def build_report(artifacts: Path, meta: dict) -> tuple[str, dict]:
     pytest_logs = {}
-    for path in sorted(artifacts.rglob("pytest.log")):
+    # tests.yml names its logs pytest-py<version>.log, so match the prefix, not one exact name.
+    for path in sorted(artifacts.rglob("pytest*.log")):
         pytest_logs[path.parent.name] = parse_pytest_log(_text(path))
-    exe_files = [path for path in artifacts.rglob("*.log") if path.name != "pytest.log"]
+    exe_files = [path for path in artifacts.rglob("*.log") if not path.name.startswith("pytest")]
     exe = parse_exe_logs(exe_files) if exe_files else None
     jobs = _job_rows(meta)
 

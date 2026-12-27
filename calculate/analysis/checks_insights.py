@@ -135,7 +135,7 @@ def rule_redye_customers(insights: ProductionInsights, settings: AnalysisSetting
     return [Finding(
         check="decision.redye_customers", area=AREA, severity=Severity.MEDIUM, source="produzione", count=len(high),
         title=f"Customers with a much higher re-dye share than the plant ({plant:.1%}): {', '.join(high.head(4).index)}",
-        detail=("A re-dye is a run with an Ordine starting with L, a Codice ending in RI / AR / AY, a Ritintura / Ritinto process or a "
+        detail=("A re-dye is a run with an Ordine starting with L, a Codice ending in RI or a "
                 "Rilavorazione flag (blind baths T.C are not counted). For these customers it happens at least "
                 f"{limit:.0%} of the time, over {settings.min_runs}+ runs, so it is likely tied to their shades, "
                 "articles or approval rules rather than chance. " + _basis(insights)),

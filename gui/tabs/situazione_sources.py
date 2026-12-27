@@ -434,16 +434,20 @@ class SituationSourcesMixin:
         msg = f"✅ {len(df)} rows - {source_path.name}"
         self.source_rows["data_prod"].set_status(True, f"✅ {len(df)} rows")
         db.save_upload("data_prod", source_path.name, len(df), "ok", msg, file_path=str(source_path))
-    def _save_shared_prod(self, path, source_folder=None):
-        """Update the shared Produzione cache when Situazione is the upload source."""
+    def _save_shared_prod(self, path, source_folder=None) -> bool:
+        """Update the shared Produzione cache when Situazione is the upload source.
+
+        Runs on a worker thread too, so it must not touch Tk: the caller tells the other pages.
+        """
         try:
-            save_prod_cache(Path(path), source_folder=source_folder)
+            if save_prod_cache(Path(path), source_folder=source_folder) is False:
+                return False
             self._shared_prod_path = str(Path(path))
             self._shared_sync_attempted_path = ""
-            if self._on_shared_cache_changed:
-                self._on_shared_cache_changed()
+            return True
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not update shared Produzione reference: %s", exc, exc_info=True)
+            return False
     def _queue_handle_upload(self, key, path):
         """Parse and persist large source uploads off the Tk event loop."""
         row = self.source_rows.get(key)
@@ -523,6 +527,12 @@ class SituationSourcesMixin:
                 changed = db.save_frame_cache(key, df, source_path=source_path)
                 if produzione_changed:
                     _store_production_analysis(key, source_path)
+                if key == "data_prod":
+                    # The other pages read this reference, so the upload is not "ok" until it is saved.
+                    saved = (self._save_shared_prod(source_path) if produzione_folder_path is None
+                             else self._save_shared_prod(source_path, produzione_folder_path))
+                    if saved is False:
+                        raise RuntimeError("Could not save the shared PRODUZIONE reference")
                 msg = f"✅ {len(df)} rows - {os.path.basename(source_path)}"
                 manifest_json = None
                 if produzione_manifest is not None:
@@ -543,8 +553,7 @@ class SituationSourcesMixin:
 
             def apply_result():
                 try:
-                    self._apply_upload_result(key, source_path, row, df, changed, msg, error,
-                                              source_folder=produzione_folder_path)
+                    self._apply_upload_result(key, source_path, row, df, changed, msg, error)
                 finally:
                     # Whatever happens while showing the result, the button must come back.
                     self._source_uploading.discard(key)
@@ -559,7 +568,7 @@ class SituationSourcesMixin:
         """Shared entry point used by Overview and other PRODUZIONE buttons."""
         self._queue_handle_upload("data_prod", str(folder))
 
-    def _apply_upload_result(self, key, path, row, df, changed, msg, error, source_folder=None):
+    def _apply_upload_result(self, key, path, row, df, changed, msg, error):
         """Main-thread half of _queue_handle_upload: publish a finished background import."""
         if error is not None:
             if row:
@@ -575,9 +584,6 @@ class SituationSourcesMixin:
             # DFM parsing/indexing is expensive too; do not run it on Tk.
             threading.Thread(target=self._save_shared_dfm, args=(path,), daemon=True,
                              name="planning-dfm-index").start()
-        elif key == "data_prod":
-            threading.Thread(target=self._save_shared_prod, args=(path,), daemon=True,
-                             name="planning-prod-cache").start()
         self._data_revision = getattr(self, "_data_revision", 0) + 1
         logger.info("Situazione: %s uploaded — %d rows (%s; changed=%s)",
                     key, len(df), os.path.basename(path), changed)
@@ -727,18 +733,21 @@ class SituationSourcesMixin:
         _store_production_analysis(key, path, source_path=display_path)
         if key == "copertura":
             self._copertura_revision += 1
+        if key == "data_prod" and self._save_shared_prod(display_path) is False:
+            msg = "Could not save the shared PRODUZIONE reference"
+            self.source_rows[key].set_status(False, f"❌ {msg}")
+            db.save_upload(key, os.path.basename(display_path), 0, "error", msg, file_path=str(display_path))
+            self.loaded_frames.pop(key, None)
+            return
         msg = f"✅ {len(df)} rows - {os.path.basename(display_path)}"
         self.source_rows[key].set_status(True, f"✅ {len(df)} rows")
         db.save_upload(key, os.path.basename(display_path), len(df), "ok", msg, file_path=str(display_path))
         if key == "dfm":
             self._save_shared_dfm(display_path)
-        if key == "data_prod":
-            if source_folder is None:
-                self._save_shared_prod(display_path)
-            else:
-                self._save_shared_prod(display_path, source_folder=source_folder)
         # Every successful individual upload becomes available to all pages.
         save_source(key, display_path)
+        if key == "data_prod" and getattr(self, "_on_shared_cache_changed", None):
+            self._on_shared_cache_changed()
         logger.info("Situazione: %s uploaded — %d rows (%s)", key, len(df), os.path.basename(display_path))
     def _handle_codes_upload(self, _key, path, cache_path=None):
         """Load the Articoli (codes) file: show an error status when it cannot be read or

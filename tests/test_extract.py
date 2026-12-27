@@ -124,7 +124,7 @@ def test_listini_duplicate_rows_show_article_code_level_and_price(tmp_path):
     assert found.items[0]["Code"] == "007"
     assert found.items[0]["Articolo"] == "A1"
     assert found.items[0]["Lvl"] == "00"
-    assert found.items[0]["Prezzo"] == "3.0"
+    assert found.items[0]["Prezzo"] == "3"      # pandas reads a whole number from Excel as an int
     assert (found.items[0]["Excel row"], found.items[0]["Repeats row"]) == (3, 2)
 
 

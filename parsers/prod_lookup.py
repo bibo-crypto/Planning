@@ -18,10 +18,15 @@ from utility.utils import APP_DATA_DIR, logger
 CACHE_FILE = APP_DATA_DIR / "settings" / "prod_file_cache.json"
 
 
-def save_prod_cache(source_path: Path | str, source_folder: Path | str | None = None) -> None:
+def save_prod_cache(source_path: Path | str, source_folder: Path | str | None = None) -> bool:
     """Remember the shared Produzione file and, for folder uploads, its folder."""
     try:
         CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if source_folder is None:
+            # The same file saved again (path mirroring at start-up or after an upload) keeps its folder.
+            previous = load_prod_cache()
+            if previous.get("source_path") == str(source_path):
+                source_folder = previous.get("source_folder") or None
         payload: dict[str, Any] = {
             "source_file": Path(source_path).name,
             "source_path": str(source_path),
@@ -29,8 +34,10 @@ def save_prod_cache(source_path: Path | str, source_folder: Path | str | None = 
             "loaded_at": datetime.now().isoformat(timespec="seconds"),
         }
         CACHE_FILE.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        saved = True
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not save Produzione file cache: %s", exc, exc_info=True)
+        saved = False
 
     try:
         from utility.path_manager import save_source
@@ -38,6 +45,7 @@ def save_prod_cache(source_path: Path | str, source_folder: Path | str | None = 
         save_source("produzione", source_path)
     except Exception as _ignored:
         logger.debug("parsers.prod_lookup.save_prod_cache: ignored %r", _ignored)
+    return saved
 
 
 def save_prod_folder(folder: Path | str) -> None:

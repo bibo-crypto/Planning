@@ -1216,6 +1216,8 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         self._shared_refresh_after_id = None
         self._refresh_magazino_status()
         SourceBar.refresh_all()
+        if getattr(self, "_overview_tab", None) is not None:
+            self._overview_tab.refresh_produzione_path()
         try:
             self._prezzi_tab.sync_shared_listini()
         except Exception:  # noqa: BLE001

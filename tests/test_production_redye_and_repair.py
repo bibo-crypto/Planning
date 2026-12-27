@@ -61,9 +61,9 @@ def test_each_redye_signal_is_recognised_and_a_blind_bath_is_left_out(tmp_path):
             row(6, ptype="Ritinto da Bagnato [4]"), row(7, rilav=1)] + [row(i) for i in range(8, 11)]
     result = figures(tmp_path, rows)
     assert result.runs_blind_bath == 1
-    assert result.redye_signals == {"Ordine starts with L": 1, "Codice ends in RI/AR/AY": 3,
-                                    "Process type Ritintura / Ritinto": 1, "Rilavorazione flag": 1}
-    assert result.machines.loc["MC08", "redye_share"] == pytest.approx(6 / 9)      # the blind bath is in neither count
+    assert result.redye_signals == {"Ordine starts with L": 1, "Codice ends in RI": 1,
+                                    "Rilavorazione flag": 1}      # AR, AY and Process type are not rules
+    assert result.machines.loc["MC08", "redye_share"] == pytest.approx(3 / 9)      # the blind bath is in neither count
 
 
 def test_a_codice_that_only_contains_ri_is_not_a_redye(tmp_path):

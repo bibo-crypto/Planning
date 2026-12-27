@@ -47,6 +47,12 @@ def save_file_cache(cache_key: str, source_path: Path | str, extra: dict[str, An
         }
         if extra:
             payload.update(extra)
+        if cache_key == "prod" and "source_folder" not in payload:
+            # parsers.prod_lookup keeps the monthly folder in this same file: saving the
+            # same Produzione file again must not erase it.
+            previous = load_file_cache(cache_key)
+            if previous.get("source_path") == str(source_path) and previous.get("source_folder"):
+                payload["source_folder"] = previous["source_folder"]
         _cache_path(cache_key).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not save %s file cache: %s", cache_key, exc, exc_info=True)

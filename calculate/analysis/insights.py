@@ -6,8 +6,9 @@ Durations come from ``Actual time`` minus ``Theoric Time`` (the report's own ``T
 figure); where ``Actual time`` is empty it is rebuilt as ``Theoric Time`` + ``Time Diff.`` (it matches End - Start as
 often as the real one does) and the number of such runs is reported in ``runs_time_rebuilt``.
 
-A re-dye is recognised by any of: Ordine starting with L (a re-dye with its own Dispo and Partita), a Codice ending in
-RI / AR / AY (a re-dye without a new Dispo), a Ritintura / Ritinto Process type, or a Rilavorazione flag.  A Codice
+There are two kinds of re-dye.  "Rilavorazione" is the official one: the Ordine starts with L (own Dispo and new
+Partita).  "Ritintura in Macchina" is the unofficial one, under the same Partita: the Codice ends in RI or the
+Rilavorazione column is flagged.  A Codice
 ending in T.C is a blind bath: it is neither production nor a re-dye and is left out of the re-dye shares.
 """
 from __future__ import annotations
@@ -217,12 +218,10 @@ def build_production_insights(table: RawTable, settings: AnalysisSettings) -> Pr
 def _redye_rules(used: pd.DataFrame, order: pd.Series, code: pd.Series,
                  settings: AnalysisSettings) -> dict[str, tuple[str, pd.Series]]:
     """key -> (label, which runs it marks) for every rule that makes a run a re-dye."""
-    rules = {"order_l": ("Ordine starts with L (official re-dye, own Dispo)", order.str.startswith("L"))}
+    rules = {"order_l": ("Rilavorazione (official): Ordine starts with L", order.str.startswith("L"))}
     for suffix in settings.redye_codice_suffixes:
-        rules[f"codice:{suffix}"] = (f"Codice ends in {suffix}", code.str.endswith(suffix))
-    rules["process"] = ("Process type Ritintura / Ritinto",
-                        used["process"].fillna("").astype(str).str.casefold().str.startswith("ritint"))
-    rules["rework"] = ("Rilavorazione flag", pd.to_numeric(used["rework"], errors="coerce").fillna(0) > 0)
+        rules[f"codice:{suffix}"] = (f"Ritintura in Macchina: Codice ends in {suffix}", code.str.endswith(suffix))
+    rules["rework"] = ("Ritintura in Macchina: Rilavorazione column flagged (1)", pd.to_numeric(used["rework"], errors="coerce").fillna(0) > 0)
     return rules
 
 
@@ -249,9 +248,8 @@ def insights_from_runs(runs: pd.DataFrame, settings: AnalysisSettings) -> Produc
         signals["Ordine starts with L"] = rules["order_l"][1]
     if suffixes:
         signals["Codice ends in " + "/".join(suffixes)] = code.str.endswith(tuple(suffixes))
-    for key in ("process", "rework"):
-        if key not in off:
-            signals[rules[key][0]] = rules[key][1]
+    if "rework" not in off:
+        signals["Rilavorazione flag"] = rules["rework"][1]
     blind = code.str.endswith(settings.blind_bath_suffix.upper())
     redye = pd.Series(False, index=used.index)
     for signal in signals.values():

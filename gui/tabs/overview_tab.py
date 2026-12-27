@@ -863,8 +863,20 @@ class OverviewTab(ttk.Frame):
             self._save_prefs(produzione_folder=str(self._produzione_folder))
         self._lbl_sync_status.config(text="● Folders selected — press Update All Data", foreground="#1565C0")
 
+    def refresh_produzione_path(self) -> None:
+        """Show the PRODUZIONE folder or file last uploaded, whichever page or button uploaded it."""
+        from parsers.prod_lookup import load_prod_cache
+        cache = load_prod_cache()
+        shared = cache.get("source_folder") or cache.get("source_path")
+        label = getattr(self, "_lbl_produzione_folder", None)
+        if not shared or label is None or not Path(shared).exists():
+            return
+        self._produzione_folder = Path(shared)
+        label.config(text=str(self._produzione_folder), foreground="#111827")
+
     def on_shown(self) -> None:
         """Call this when the tab becomes visible — keeps it auto-fresh."""
+        self.refresh_produzione_path()
         self._schedule_auto_refresh()
         if self._data_signature != self._current_data_signature():
             self.refresh()

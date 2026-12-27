@@ -110,10 +110,14 @@ def test_a_folder_upload_on_the_weekly_page_keeps_the_shared_snapshot_layout(tmp
         tab = weekly.SettimanaTab(root)
         monkeypatch.setattr(weekly.threading, "Thread", _Now)
         monkeypatch.setattr(weekly, "post_to_ui", lambda _widget, fn, *a, **k: fn(*a))
-        monkeypatch.setattr(tab, "_save_shared_prod", lambda _path: None)
+        remembered = []
+        monkeypatch.setattr(tab, "_save_shared_prod", lambda path, folder=None: remembered.append(folder))
 
         tab._handle_upload("data_prod", str(source))
 
+        # The whole upload has to succeed, not only the first database write.
+        assert remembered == [str(source)], tab.source_rows["data_prod"].status_var.get()
+        assert db.get_upload("data_prod")["status"] == "ok"
         shared = db.load_frame_cache("data_prod")
         assert list(shared.columns) == ["partita", "end_prod"]
     finally:

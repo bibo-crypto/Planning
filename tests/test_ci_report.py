@@ -174,3 +174,15 @@ def test_a_missing_report_folder_fails_loudly(tmp_path, remote):
     done = subprocess.run(["bash", str(ROOT / "ci" / "publish_report.sh"), str(remote), "no_such_folder"],
                           cwd=tmp_path, capture_output=True, text=True, env=dict(os.environ))
     assert done.returncode != 0 and branch_files(remote) == []
+
+
+def test_the_versioned_logs_of_the_tests_workflow_are_read(tmp_path):
+    artifact = tmp_path / "test-reports-windows-py3.12"
+    artifact.mkdir()
+    (artifact / "pytest-py3.12.log").write_text(
+        "FAILED tests/test_x.py::test_y - boom\n=== 1 failed, 2 passed in 1.0s ===\n", encoding="utf-8")
+
+    markdown, _data = make_report.build_report(tmp_path, {"workflowName": "tests", "conclusion": "failure"})
+
+    assert "tests/test_x.py::test_y" in markdown
+    assert "Packaged EXE smoke test" not in markdown
