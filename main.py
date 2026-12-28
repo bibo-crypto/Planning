@@ -42,7 +42,7 @@ def main() -> None:
 
     from gui import ConverterApp
 
-    app = ConverterApp()          # the start-up health marker for an update is written by the window once every page is built
+    app = ConverterApp(require_login=True)   # the start-up health marker for an update is written by the window once every page is built
     app.mainloop()
 
 

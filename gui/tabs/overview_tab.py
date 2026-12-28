@@ -36,6 +36,7 @@ and `tree.get_children()`, so it can be reused as-is on any other
 ttk.Treeview in the app, not just the ones built here.
 """
 from __future__ import annotations
+from utility import auth
 from utility.excel_io import safe_save_workbook
 
 import tkinter as tk
@@ -850,6 +851,7 @@ class OverviewTab(ttk.Frame):
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+    @auth.requires("can_import_data")
     def _on_choose_produzione_folder(self) -> None:
         folder = filedialog.askdirectory(parent=self, title="Select folder containing monthly PRODUZIONE files")
         if not folder:
@@ -924,6 +926,7 @@ class OverviewTab(ttk.Frame):
             len(notifications.list_open()),
         )
 
+    @auth.requires("can_import_data")
     def _on_choose_data_folder(self) -> None:
         """Choose the master data folder (the factory files: Articoli, DFM, WINCOINT ...) and remember it in the preferences."""
         initial = str(self._data_folder) if self._data_folder else None
@@ -945,6 +948,7 @@ class OverviewTab(ttk.Frame):
         # button is the only action that reads and distributes its files.
         self._lbl_sync_status.config(text="● Folder saved — press Update All Data", foreground="#1565C0")
 
+    @auth.requires("can_import_data")
     def _on_sync_all_data(self) -> None:
         """Import every file found in the master data folder into the other pages.
 

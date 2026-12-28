@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from utility import auth
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -78,6 +79,7 @@ class MasterDataTab(ttk.Frame):
         columns = self.SCHEMAS[next(label for label, (k, _) in self.SCHEMAS.items() if k == key)][1]
         for item in self._data[key]: tree.insert("", "end", values=[item.get(c, "") for c in columns])
 
+    @auth.requires("can_edit")
     def _edit(self, key):
         """Open a dialog to add or edit the selected row of a master table (one entry per column) and save it."""
         label, columns = next((label, schema[1]) for label, schema in self.SCHEMAS.items() if schema[0] == key)
@@ -106,6 +108,7 @@ class MasterDataTab(ttk.Frame):
             master_data.save(self._data); self._refresh(key); self._on_data_changed(); win.destroy()
         ttk.Button(win, text="Save", command=save_item).grid(row=len(columns), column=0, columnspan=2, pady=10)
 
+    @auth.requires("can_delete")
     def _delete(self, key):
         tree = self._trees[key]; selected = tree.selection()
         if not selected: return
@@ -279,6 +282,7 @@ class MasterDataTab(ttk.Frame):
                 tree.insert("", "end", iid=article, values=(article, description, current))
             status.set(f"{len(tree.get_children())} article(s) in this category.")
 
+        @auth.requires("can_edit")
         def add_article():
             article = article_var.get().strip().upper()
             if not article:
@@ -311,6 +315,7 @@ class MasterDataTab(ttk.Frame):
             refresh()
             article_var.set("")
 
+        @auth.requires("can_edit")
         def remove_article():
             selected_article = tree.selection()
             if not selected_article:
@@ -327,6 +332,7 @@ class MasterDataTab(ttk.Frame):
             self._apply_category_change()
             refresh()
 
+        @auth.requires("can_delete")
         def delete_category_from_window():
             self._category_tree.selection_set(category)
             self._delete_category()
@@ -357,6 +363,7 @@ class MasterDataTab(ttk.Frame):
         for source, target in prezzi_logic.list_category_changes(df):
             self._category_changes.insert("", "end", iid=source, values=(source, target or "(removed)"))
 
+    @auth.requires("can_edit")
     def _rename_or_merge_category(self):
         selected = self._category_tree.selection()
         if not selected:
@@ -412,6 +419,7 @@ class MasterDataTab(ttk.Frame):
             return
         self._apply_category_change()
 
+    @auth.requires("can_delete")
     def _delete_category(self):
         selected = self._category_tree.selection()
         if not selected:
@@ -471,6 +479,7 @@ class MasterDataTab(ttk.Frame):
         if selected:
             self._review_category.set(self._review_tree.set(selected[0], "suggestion"))
 
+    @auth.requires("can_edit")
     def _assign_category(self):
         """Assign the typed/chosen category to the selected article as a manual override, then refresh the review and the Prezzi page."""
         selected = self._review_tree.selection()
@@ -501,6 +510,7 @@ class MasterDataTab(ttk.Frame):
             return
         self._apply_category_change()
 
+    @auth.requires("can_delete")
     def _remove_override(self):
         """After a confirmation, remove the manual category of the selected article and refresh."""
         selected = self._override_tree.selection()

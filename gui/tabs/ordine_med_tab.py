@@ -6,6 +6,7 @@ ordine_med.py for the full reverse-engineering notes.
 
 from __future__ import annotations
 
+from utility import auth
 import threading
 from exporters.master_formats import FILATO_FILE_NAME
 from pathlib import Path
@@ -190,6 +191,7 @@ class OrdineMedTab(ttk.Frame):
         self._lbl_filato.config(text=str(self.filato_folder), foreground="black")
         self._save_prefs(ordine_med_filato_folder=str(self.filato_folder))
 
+    @auth.requires("can_import_data")
     def _on_select_magazino(self):
         path = filedialog.askopenfilename(filetypes=[("Excel files", "*.xlsx;*.xls")])
         if not path:
@@ -202,6 +204,7 @@ class OrdineMedTab(ttk.Frame):
         if self._on_shared_cache_changed:
             self._on_shared_cache_changed()
 
+    @auth.requires("can_import_data")
     def _on_select_densita(self):
         """Pick the density workbook, remember it and save its data as the shared density source."""
         path = filedialog.askopenfilename(filetypes=[("Excel files", "*.xlsx;*.xlsm"), ("All files", "*.*")])

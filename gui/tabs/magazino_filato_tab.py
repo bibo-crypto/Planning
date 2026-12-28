@@ -6,6 +6,7 @@ raw-yarn Partita with its total cones (Mag.rocche) and weight (Mag.peso).
 Optionally upload the LOTTI reference too, to add each Partita's Lotto
 number (the same reference Kamal calls their raw yarn "message number").
 """
+from utility import auth
 import os
 import threading
 import tkinter as tk
@@ -259,6 +260,8 @@ class MagazinoFilatoTab(ttk.Frame):
         """cache_path, if given, is what gets persisted/shown instead of
         path -- used by the Overview 'import everything' button, which
         loads from a temp extract of the real (master) file."""
+        if path is None and not auth.allowed("can_import_data"):   # the button, not an internal reload
+            return auth.deny("can_import_data")
         if self._uploading:
             return
         if path is None:
@@ -320,6 +323,8 @@ class MagazinoFilatoTab(ttk.Frame):
 
     def _on_upload_lotti(self, path=None, cache_path=None):
         """Import LOTTI off-thread so large workbooks do not freeze the GUI."""
+        if path is None and not auth.allowed("can_import_data"):   # the button, not an internal reload
+            return auth.deny("can_import_data")
         if getattr(self, "_lotti_uploading", False):
             return
         if path is None:

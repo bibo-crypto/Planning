@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from utility import auth
 import threading
 from pathlib import Path
 import tkinter as tk
@@ -212,6 +213,7 @@ class SharedOrdersWindowMixin:
         ttk.Entry(form, textvariable=send_time, width=8).grid(row=0, column=5, sticky="w")
         ttk.Checkbutton(form, text="Enable", variable=enabled).grid(row=0, column=6, sticky="w", padx=8)
 
+        @auth.requires("can_edit")
         def save_schedule():
             value = {"enabled": enabled.get(), "recipient": recipient.get().strip(), "frequency": frequency.get(), "time": send_time.get().strip(), "last_sent": settings.get("last_sent", "")}
             self._save_prefs(pgx_report_schedule=value)

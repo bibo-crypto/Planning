@@ -13,6 +13,7 @@ Saving writes utility.column_selection (page 1) and exporters.biglietti.ticket_l
 """
 from __future__ import annotations
 
+from utility import auth
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -371,6 +372,7 @@ class BigliettoSettings(tk.Toplevel):
         return [f"• {sheet} › {label}: {notes[sheet][label]}" for sheet, labels in hidden.items() for label in labels
                 if label in notes.get(sheet, {})]
 
+    @auth.requires("can_edit")
     def save(self) -> bool:
         hidden, order, empty = self._collect()
         for index, sheet in enumerate(self._spec.sheets):

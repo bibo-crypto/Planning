@@ -13,6 +13,7 @@ A row of upload buttons, side by side, for the shared input files one page needs
 """
 from __future__ import annotations
 
+from utility import auth
 import os
 import tkinter as tk
 import weakref
@@ -90,6 +91,7 @@ class SourceBar(ttk.Frame):
         self.refresh()
 
     # ------------------------------------------------------------ actions
+    @auth.requires("can_import_data")
     def _pick(self, key: str) -> None:
         current = source_hub.stored_path(key)
         if key == "produzione":

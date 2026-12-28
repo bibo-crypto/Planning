@@ -7,6 +7,7 @@ next launch, same as Magazino Filato). Prices are looked up by Articolo
 have several colours, each priced differently, since a different colour
 often means a different raw yarn.
 """
+from utility import auth
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -159,6 +160,7 @@ class PrezziTab(ttk.Frame):
     # ------------------------------------------------------------------
     # Upload + startup restore
     # ------------------------------------------------------------------
+    @auth.requires("can_import_data")
     def _on_upload(self) -> None:
         if self._uploading:
             return

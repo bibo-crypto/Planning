@@ -63,3 +63,6 @@ htmlcov/
 
 .cursor/hooks.json
 .cursor/hooks/after-agent-response.js
+# user accounts (password hashes) and the generated password file when running from source
+auth/
+Planning_LOGIN.txt

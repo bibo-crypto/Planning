@@ -4,6 +4,7 @@ kamal_tab.py
 colour's Articolo via DFM (shared with Data Elvy) and optionally match raw
 yarn stock (Magazino), then export an Excel workbook.
 """
+from utility import auth
 import threading
 from exporters.master_formats import FILATO_FILE_NAME
 from pathlib import Path
@@ -275,6 +276,7 @@ class KamalTab(ttk.Frame):
             self._lbl_pdf_folder.config(text=str(self._pdf_folder_path), foreground="black")
             self._save_prefs(kamal_pdf_folder_path=str(self._pdf_folder_path), kamal_last_dir=str(self._pdf_folder_path))
 
+    @auth.requires("can_import_data")
     def _on_select_lotti(self):
         path = filedialog.askopenfilename(
             title="Select the LOTTI (raw yarn lot reference) Excel export",
@@ -289,6 +291,7 @@ class KamalTab(ttk.Frame):
             if self._on_shared_cache_changed:
                 self._on_shared_cache_changed()
 
+    @auth.requires("can_import_data")
     def _on_select_raw_yarn(self):
         path = filedialog.askopenfilename(
             title="Select the Magazino (raw yarn) Excel export",

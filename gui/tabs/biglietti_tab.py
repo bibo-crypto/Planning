@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from utility import auth
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -532,6 +533,7 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
     def _pick_file(self, title, filetypes=None):
         return filedialog.askopenfilename(title=title, filetypes=filetypes or [("Excel files", "*.xlsx;*.xlsm"), ("All files", "*.*")])
 
+    @auth.requires("can_import_data")
     def _pick_input(self, key: str) -> None:
         """Fallback (no shared source bar): choose Data Biglietti and remember it in the shared path store."""
         p = self._pick_file(f"Select {source_hub.long_name(key)}")
@@ -543,6 +545,7 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         value = source_hub.stored_path("data_biglietti")
         return Path(value) if value and Path(value).is_file() else None
 
+    @auth.requires("can_import_data")
     def _pick_data(self):
         p = self._pick_file("Select Order Data File")
         if p:
@@ -550,6 +553,7 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
             self._set_mirrored_label("data", p)
             self._save_prefs(biglietti_data_path=p)
 
+    @auth.requires("can_import_data")
     def _pick_dispo(self):
         p = self._pick_file("Select Dispo-Bagno File", filetypes=[("CSV/Excel", "*.csv;*.xlsx;*.xlsm"), ("All files", "*.*")])
         if p:
@@ -726,6 +730,7 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         self._set_status(f"Converting {title} orders and generating tickets in progress...")
         threading.Thread(target=self._worker_convert, args=(request,), daemon=True).start()
 
+    @auth.requires("can_import_data")
     def _pick_shared_excel(self):
         p = filedialog.askopenfilename(
             title="Select shared Create Excel",
@@ -739,6 +744,7 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         if folder:
             self._set_shared_excel(Path(folder) / "Create Orders.xlsx")
 
+    @auth.requires("can_import_data")
     def _pick_articoli(self):
         """Let the user pick Articoli.xlsx and read it twice: the Marca (brand) map used
         for price categories and the Titolo codes used on the tickets.  The file is
@@ -784,6 +790,7 @@ class BigliettiTab(SharedOrdersWindowMixin, SharedOrdersActionsMixin, ttk.Frame)
         if self._on_shared_cache_changed:
             self._on_shared_cache_changed()
 
+    @auth.requires("can_import_data")
     def _pick_densita(self):
         """Pick Densita' Query.xlsx, remember it and save its data as the shared density source."""
         p = self._pick_file("Select Densita' Query.xlsx")

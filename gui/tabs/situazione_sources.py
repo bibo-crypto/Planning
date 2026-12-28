@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from utility import auth
 import os
 import json
 import threading
@@ -67,6 +68,7 @@ class SituationSourcesMixin:
     file, validating it, saving its snapshot in SQLite and reloading the saved
     ones at startup.
     """
+    @auth.requires("can_import_data")
     def _on_upload_data(self):
         """Reload every previously uploaded source from its saved file path."""
         uploads = db.get_all_uploads()

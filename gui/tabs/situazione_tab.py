@@ -7,6 +7,7 @@ validated separately, and per-Partita Old/New Comment history is kept in
 a local SQLite database (see situazione_db.py) instead of copy-pasted
 sheets.
 """
+from utility import auth
 import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -134,12 +135,14 @@ class SourceRow(ttk.Frame):
 
         self.columnconfigure(1, weight=1)
 
+    @auth.requires("can_import_data")
     def _browse(self):
         path = filedialog.askopenfilename(parent=self, filetypes=[("Excel files", "*.xlsx *.xls")])
         if not path:
             return
         self.on_upload(self.key, path)
 
+    @auth.requires("can_import_data")
     def _browse_produzione(self):
         choice = messagebox.askyesnocancel(
             "Produzione upload",

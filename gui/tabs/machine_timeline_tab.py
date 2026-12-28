@@ -22,6 +22,7 @@ Drag with the mouse (or the wheel / arrow keys) to look at another time, the
 """
 from __future__ import annotations
 
+from utility import auth
 import threading
 import tkinter as tk
 from bisect import bisect_right
@@ -908,6 +909,7 @@ class MachineTimelineTab(ttk.Frame):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    @auth.requires("can_import_data")
     def _choose_produzione(self) -> None:
         """Upload the Produzione export (same slot as Situazione's "Data prod.")."""
         choice = messagebox.askyesnocancel(
@@ -937,6 +939,7 @@ class MachineTimelineTab(ttk.Frame):
             self._load_colors_from(path, force=True)
         self._poll_after_upload()
 
+    @auth.requires("can_import_data")
     def _choose_copertura(self) -> None:
         """Upload the Copertura export (same slot as Situazione's "Copertura")."""
         path = filedialog.askopenfilename(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from utility import auth
 import threading
 from exporters.master_formats import FILATO_FILE_NAME
 from pathlib import Path
@@ -177,6 +178,7 @@ class SharedOrdersActionsMixin:
             messagebox.showerror("PG-X Save Error", str(exc), parent=window)
 
         threading.Thread(target=worker, daemon=True).start()
+    @auth.requires("can_edit")
     def _save_pg_x_in_background(self, window, partita_col, partita_gg, datasets, refresh_records, rebuild, partita_gg_var, allow_article_mismatch=False):
         """Save one Partita Col -> Partita GG assignment of a PG-X row on a worker thread.
 
@@ -278,6 +280,7 @@ class SharedOrdersActionsMixin:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    @auth.requires("can_delete")
     def _delete_dispo_in_background(self, window, dispo_number, expected_count, datasets, refresh_records, rebuild):
         """Permanently remove every row for one Dispo from both shared-workbook sheets."""
         if getattr(self, "_pg_x_action_running", False) or getattr(self, "_delete_shipped_running", False):
@@ -324,6 +327,7 @@ class SharedOrdersActionsMixin:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    @auth.requires("can_delete")
     def _delete_shipped_colors(
         self, window, sheet_name, record_by_iid, sheet_by_iid,
         datasets, refresh_records, rebuild,
@@ -551,6 +555,7 @@ class SharedOrdersActionsMixin:
         else:
             post_to_ui(self, lambda: messagebox.showinfo("Biglietti", "\n".join(lines)))
         post_to_ui(self, lambda: self._set_convert_buttons_state("normal"))
+    @auth.requires("can_import_data")
     def _upload_pgx_gg_file(self, parent_window, datasets, refresh_records, rebuild, partita_gg_var):
         """Read a two-column Partita Col/Partita GG file and assign every PG-X row."""
         if getattr(self, "_pgx_upload_running", False):
