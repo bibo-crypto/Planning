@@ -26,6 +26,7 @@ Elvy Invoice workflow: gui/workflows/elvy_invoice.py
 
 from __future__ import annotations
 
+from utility import auth
 import faulthandler
 import logging
 import os
@@ -165,7 +166,7 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
     WINDOW_MIN_W = 1000
     WINDOW_MIN_H = 760
 
-    def __init__(self) -> None:
+    def __init__(self, require_login: bool = False) -> None:
         """Create the main window: title, size (about 90% of the screen, then maximised),
         global Escape-to-close handling, the window icon, and the startup splash; the
         heavy page construction is deferred to _build_ui so the window appears at once.
@@ -263,14 +264,220 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         # notebook is built underneath it; mixing pack and grid on the root
         # would make Tk reject the layout.
         self._startup_label.place(relx=0.5, rely=0.5, anchor="center")
-        self.after(50, self._finish_startup)
+        self._pages_built = False
+        self._startup_started = False
+        self._login_window = None
+        self._switch_session = None
+        self._shortcut_tip = None
+        self._shortcut_tip_job = None
+        self._session = auth.enable() if require_login else None
+        if self._session is None:
+            self.after(50, self._finish_startup)
+        else:
+            # Keep authentication independent from the expensive page construction.
+            # Building tabs here used to block Tk's event loop while the login window
+            # was visible, making the login form appear frozen.
+            self.withdraw()
+            self._show_login()
+
+    def _show_login(self) -> None:
+        from gui.login_window import LoginWindow
+        created = self._session.store.create_default_users()
+        note = ""
+        if created:
+            path = auth.write_credentials_file(created)
+            note = (f"First start: the passwords were saved to {path}" if path else
+                    "First start: the password file could not be written. Use Reset All Passwords.")
+        self._login_window = LoginWindow(self, self._session, self._reveal_when_ready, self.destroy, note)
+
+    def _reveal_when_ready(self) -> None:
+        """Start page construction only after authentication, then reveal the app."""
+        if self._session is None or self._session.user is None:
+            return
+        if not self._pages_built:
+            self._login_window.status.set("Loading application pages...")
+            if not self._startup_started:
+                # Return to Tk first so the successful login state is painted before
+                # the synchronous widget construction begins.
+                self.after_idle(self._finish_startup)
+            return
+        self._login_window.destroy()
+        self._login_window = None
+        user = self._session.user
+        self.title(f"{self.WINDOW_TITLE} - {user.username} ({user.role})")
+        self._refresh_permission_controls()
+        self._select_landing_page()
+        self.deiconify()
+        try:
+            self.state("zoomed")
+        except tk.TclError:
+            pass
+        self._show_update_failure_notice()
+        if auth.allowed("can_check_updates"):
+            self._check_for_updates()
+
+    def _switch_user(self) -> None:
+        """Ask for the next user's credentials before changing the session."""
+        if self._session is None or self._session.user is None or self._login_window is not None:
+            return
+        self._switch_session = auth.Session(self._session.store)
+        from gui.login_window import LoginWindow
+        self._login_window = LoginWindow(
+            self,
+            self._switch_session,
+            self._finish_switch_user,
+            self._cancel_switch_user,
+        )
+        # Keep Planning visible while the replacement login is shown above it.
+        # A local grab prevents accidental clicks in the old user's window,
+        # without making the application look as if it has closed.
+        self._login_window.transient(self)
+        self._login_window.attributes("-topmost", True)
+        self._login_window.grab_set()
+        self._login_window.focus_force()
+        self._login_window.focus_username()
+
+    def _finish_switch_user(self) -> None:
+        """Commit a user switch only after the replacement credentials succeed."""
+        if self._switch_session is None or self._switch_session.user is None:
+            return
+
+        keep = getattr(self, "_update_window", None)
+        pending = list(self.winfo_children())
+        while pending:                                # windows opened by the previous user, at any depth
+            child = pending.pop()
+            if isinstance(child, tk.Toplevel) and child not in (keep, self._login_window):
+                child.destroy()
+            else:
+                pending.extend(child.winfo_children())
+
+        self._session.user = self._switch_session.user
+        self._switch_session = None
+        self._apply_page_visibility()
+        try:
+            self._login_window.grab_release()
+            self._login_window.attributes("-topmost", False)
+        except tk.TclError:
+            pass
+        self._login_window.destroy()
+        self._login_window = None
+        self.title(f"{self.WINDOW_TITLE} - {self._session.user.username} ({self._session.user.role})")
+        self._refresh_permission_controls()
+        self._select_landing_page()
+        self.deiconify()
+        try:
+            self.state("zoomed")
+        except tk.TclError:
+            pass
+        self.focus_force()
+
+    def _cancel_switch_user(self) -> None:
+        """Close the switch dialog without logging out or closing Planning."""
+        self._switch_session = None
+        if self._login_window is not None:
+            try:
+                self._login_window.grab_release()
+                self._login_window.attributes("-topmost", False)
+            except tk.TclError:
+                pass
+            self._login_window.destroy()
+            self._login_window = None
+        self.deiconify()
+        try:
+            self.state("zoomed")
+        except tk.TclError:
+            pass
+        self.focus_force()
+
+    def _open_users(self) -> None:
+        if auth.allowed("can_manage_users"):
+            from gui.users_window import UsersWindow
+            UsersWindow(self, self._session)
+        else:
+            auth.deny("can_manage_users")
+
+    def _refresh_permission_controls(self) -> None:
+        """Show only toolbar actions available to the signed-in user."""
+        users = getattr(self, "_users_button", None)
+        backup = getattr(self, "_backup_button", None)
+        restore = getattr(self, "_restore_button", None)
+        if users is not None:
+            users.grid() if auth.allowed("can_manage_users") else users.grid_remove()
+        if backup is not None:
+            backup.grid() if auth.allowed("can_backup") else backup.grid_remove()
+        if restore is not None:
+            can_restore = auth.allowed("can_backup") and auth.allowed("can_import_data")
+            restore.grid() if can_restore else restore.grid_remove()
+
+    def _select_landing_page(self) -> None:
+        """Start every authenticated session on Overview when it is visible."""
+        notebook = getattr(self, "_page_notebook", None)
+        tab_ids = getattr(self, "_page_tab_ids", {})
+        if notebook is None:
+            return
+        try:
+            overview = tab_ids.get("page_overview")
+            if overview and auth.page_allowed("page_overview"):
+                notebook.select(overview)
+                return
+            for tab_id in notebook.tabs():
+                if notebook.tab(tab_id, "state") != "hidden":
+                    notebook.select(tab_id)
+                    return
+        except tk.TclError:
+            pass
+
+    def _shortcut_open_users(self, _event=None):
+        if auth.allowed("can_manage_users"):
+            self._open_users()
+        return "break"
+
+    def _shortcut_switch_user(self, _event=None):
+        self._switch_user()
+        return "break"
+
+    def _add_shortcut_tip(self, widget, shortcut: str) -> None:
+        """Show a small shortcut hint while the pointer rests on a toolbar button."""
+        widget.bind("<Enter>", lambda _event, key=shortcut: self._schedule_shortcut_tip(widget, key), add="+")
+        widget.bind("<Leave>", lambda _event: self._hide_shortcut_tip(), add="+")
+        widget.bind("<ButtonPress>", lambda _event: self._hide_shortcut_tip(), add="+")
+
+    def _schedule_shortcut_tip(self, widget, shortcut: str) -> None:
+        self._hide_shortcut_tip()
+        self._shortcut_tip_job = self.after(350, lambda: self._show_shortcut_tip(widget, shortcut))
+
+    def _show_shortcut_tip(self, widget, shortcut: str) -> None:
+        if not widget.winfo_exists():
+            return
+        tip = tk.Toplevel(self)
+        tip.wm_overrideredirect(True)
+        tip.attributes("-topmost", True)
+        tk.Label(tip, text=f"Shortcut: {shortcut}", bg="#fffbe6", fg="#1f2937",
+                 relief="solid", borderwidth=1, padx=7, pady=3,
+                 font=("Segoe UI", 9)).pack()
+        tip.geometry(f"+{widget.winfo_rootx()}+{widget.winfo_rooty() + widget.winfo_height() + 4}")
+        self._shortcut_tip = tip
+
+    def _hide_shortcut_tip(self) -> None:
+        if self._shortcut_tip_job is not None:
+            try:
+                self.after_cancel(self._shortcut_tip_job)
+            except tk.TclError:
+                pass
+            self._shortcut_tip_job = None
+        if self._shortcut_tip is not None:
+            try:
+                self._shortcut_tip.destroy()
+            except tk.TclError:
+                pass
+            self._shortcut_tip = None
 
     def _close_child_windows(self, _event=None):
         """Close the active ordinary Toplevel, preserving its close handler."""
         update = getattr(self, "_update_window", None)
         try:
             child = _event.widget.winfo_toplevel() if _event is not None else None
-            if isinstance(child, tk.Toplevel) and child is not update:
+            if isinstance(child, tk.Toplevel) and child not in (update, getattr(self, "_login_window", None)):
                 close_handler = child.protocol("WM_DELETE_WINDOW")
                 if close_handler:
                     child.tk.eval(close_handler)
@@ -282,8 +489,9 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
 
     def _finish_startup(self) -> None:
         """Build the full UI after the initial window has been painted."""
-        if not self.winfo_exists():
+        if not self.winfo_exists() or self._startup_started:
             return
+        self._startup_started = True
         self._startup_label.config(text="Loading application pages...")
         self.update_idletasks()
         # Written first so a start that never finishes is visible in converter.log (it used to leave no trace).
@@ -308,8 +516,12 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         logger.info("Planning started: all pages built (v%s)", APP_VERSION)
         from utility.health import write_update_health_marker
         write_update_health_marker()          # only does anything while an update waits for it
-        self._show_update_failure_notice()
-        self._check_for_updates()
+        self._pages_built = True
+        if self._session is None:
+            self._show_update_failure_notice()
+            self._check_for_updates()
+        else:
+            self._reveal_when_ready()
 
     def _show_update_failure_notice(self) -> None:
         """Tell the user when the last update was rolled back (the helper leaves a note, see utility/updater.py); shown once."""
@@ -616,8 +828,20 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         notification_bar.columnconfigure(0, weight=1)
         self._notification_button = ttk.Button(notification_bar, command=self._open_notifications, danger=False)
         self._notification_button.grid(row=0, column=1, sticky="e", padx=3)
-        ttk.Button(notification_bar, text="Backup", command=self._create_backup).grid(row=0, column=2, padx=3)
-        ttk.Button(notification_bar, text="Restore", command=self._restore_backup).grid(row=0, column=3, padx=3)
+        self._backup_button = ttk.Button(notification_bar, text="Backup", command=self._create_backup)
+        self._backup_button.grid(row=0, column=2, padx=3)
+        self._restore_button = ttk.Button(notification_bar, text="Restore", command=self._restore_backup)
+        self._restore_button.grid(row=0, column=3, padx=3)
+        if self._session is not None:
+            self._users_button = ttk.Button(notification_bar, text="Users & Permissions", command=self._open_users)
+            self._users_button.grid(row=0, column=4, padx=3)
+            self._switch_user_button = ttk.Button(notification_bar, text="Switch User", command=self._switch_user)
+            self._switch_user_button.grid(row=0, column=5, padx=3)
+            self._add_shortcut_tip(self._users_button, "Ctrl+A")
+            self._add_shortcut_tip(self._switch_user_button, "Ctrl+S")
+            self.bind_all("<Control-KeyPress-a>", self._shortcut_open_users, add="+")
+            self.bind_all("<Control-KeyPress-s>", self._shortcut_switch_user, add="+")
+        self._refresh_permission_controls()
         style.configure("Notification.TButton", background="#b91c1c", foreground="white")
         style.map("Notification.TButton", background=[("active", "#991b1b")])
         self._refresh_notification_badge()
@@ -626,6 +850,7 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         # mapping) lives inside Master Data and is built together with it. ──
         notebook = ttk.Notebook(self)
         notebook.grid(row=1, column=0, sticky="nsew", padx=12, pady=(4, 4))
+        self._page_notebook = notebook
 
         # ── Deferred heavy pages ───────────────────────────────────────
         # Heavy parser/export tabs are represented by lightweight frames at
@@ -912,7 +1137,28 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
             self._timeline_tab._file_area, "timeline", button_width=9,
         )
         self._timeline_tab.set_source_bar(timeline_source_bar)
-        notebook.select(0)
+        self._page_tab_ids = {
+            "page_overview": str(self._overview_tab),
+            "page_machine_timeline": str(self._timeline_tab),
+        }
+        page_names = {
+            "Shared Orders": "page_shared_orders",
+            "Biglietti": "page_biglietti",
+            "Ordine": "page_ordine",
+            "Invoice": "page_invoice",
+            "Situazione": "page_situazione",
+            "Magazino Filato": "page_magazino",
+            "Prezzi": "page_prezzi",
+            "Master Data": "page_master_data",
+            "Data Analysis": "page_data_analysis",
+            "Log": "page_log",
+        }
+        for tab_id in notebook.tabs():
+            label = str(notebook.tab(tab_id, "text")).replace("📊", "").replace("🕒", "").strip()
+            key = page_names.get(label)
+            if key:
+                self._page_tab_ids[key] = str(tab_id)
+        self._apply_page_visibility()
 
         def _on_any_tab_changed(_event=None) -> None:
             """When a tab is selected, build its page if it was left lazy (heavy pages are created on first visit, not at startup) and give it focus."""
@@ -975,12 +1221,44 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
             marks["end"] - marks["tab_imports"], marks["end"] - marks["start"],
         )
 
+    def _apply_page_visibility(self) -> None:
+        """Hide top-level pages the signed-in user is not allowed to see."""
+        notebook = getattr(self, "_page_notebook", None)
+        tab_ids = getattr(self, "_page_tab_ids", {})
+        if notebook is None:
+            return
+        visible = []
+        for permission, tab_id in tab_ids.items():
+            try:
+                state = "normal" if auth.page_allowed(permission) else "hidden"
+                notebook.tab(tab_id, state=state)
+                if state == "normal":
+                    visible.append(tab_id)
+            except tk.TclError:
+                continue
+        try:
+            if visible and str(notebook.select()) not in visible:
+                notebook.select(visible[0])
+        except tk.TclError:
+            pass
+
     def _open_page_by_name(self, name: str) -> bool:
         """Select the page called *name*, opening the notebooks around it (nested pages included).
 
         Returns False when no page has that name.  Used by Data Analysis to jump to the page a finding is about.
         """
         wanted = str(name).strip().casefold()
+        page_keys = {
+            "overview": "page_overview", "machine timeline": "page_machine_timeline",
+            "shared orders": "page_shared_orders", "biglietti": "page_biglietti",
+            "ordine": "page_ordine", "invoice": "page_invoice", "situazione": "page_situazione",
+            "magazino filato": "page_magazino", "prezzi": "page_prezzi",
+            "master data": "page_master_data", "data analysis": "page_data_analysis", "log": "page_log",
+        }
+        permission = page_keys.get(wanted.replace("📊", "").replace("🕒", "").strip())
+        if permission and not auth.page_allowed(permission):
+            messagebox.showwarning("Not allowed", "You do not have permission to open this page.", parent=self)
+            return False
 
         def search(widget) -> list[tuple[ttk.Notebook, str]] | None:
             if isinstance(widget, ttk.Notebook):
@@ -1291,6 +1569,7 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
             on_changed=self._refresh_notification_badge,
         )
 
+    @auth.requires("can_backup")
     def _create_backup(self) -> None:
         """Ask where to save and create a backup ZIP of the settings and cached data."""
         from utility.backup import BACKUP_PREFIX
@@ -1311,6 +1590,7 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("Backup failed", str(exc), parent=self)
 
+    @auth.requires("can_backup", "can_import_data")
     def _restore_backup(self) -> None:
         """Restore a backup ZIP chosen by the user after a confirmation (current settings and caches may be replaced)."""
         path = filedialog.askopenfilename(
