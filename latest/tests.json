@@ -1,10 +1,10 @@
 {
   "workflow": "tests",
   "conclusion": "failure",
-  "sha": "a55dfc4",
+  "sha": "962a9ff",
   "branch": "main",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/51854627026",
-  "written": "2026-12-25 22:09 UTC",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/52398446507",
+  "written": "2026-12-28 22:34 UTC",
   "jobs": [
     {
       "name": "pytest (3.12)",
@@ -21,11 +21,67 @@
       ]
     }
   ],
-  "pytest": {},
-  "failed_tests": [],
-  "exe_smoke": {
-    "ok": false,
-    "started_count": 0,
-    "hang_files": []
-  }
+  "pytest": {
+    "test-reports-windows-py3.12": {
+      "summary": "1 failed, 1682 passed, 15 skipped, 14 warnings in 332.42s (0:05:32)",
+      "counts": {
+        "failed": 1,
+        "passed": 1682,
+        "skipped": 15,
+        "warning": 14
+      },
+      "failed": [
+        "FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)"
+      ],
+      "skipped": [
+        "SKIPPED [1] tests\\test_ci_report.py:131: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [1] tests\\test_ci_report.py:138: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [1] tests\\test_ci_report.py:149: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [1] tests\\test_ci_report.py:160: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [1] tests\\test_ci_report.py:171: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [2] tests\\test_machine_timeline_layout.py:49: screen is 1024 px wide, this test needs 1920 px",
+        "SKIPPED [1] tests\\test_machine_timeline_retention.py:108: UTC has no local/UTC offset to distinguish naive Excel timestamps",
+        "SKIPPED [1] tests\\test_overview_tables.py:151: screen is 1024 px wide, this test needs 1200 px",
+        "SKIPPED [1] tests\\test_regressions.py:1680: superseded by the standalone updater executable process",
+        "SKIPPED [1] tests\\test_regressions.py:1751: superseded by the standalone updater elevation launch",
+        "SKIPPED [1] tests\\test_regressions.py:1581: superseded by tests/test_update_system.py: PlanningUpdater.exe owns backup and rollback",
+        "SKIPPED [1] tests\\test_regressions.py:1626: superseded by the standalone updater; elevation is a standard runas launch",
+        "SKIPPED [1] tests\\test_regressions.py:1451: win32com is available in this environment",
+        "SKIPPED [1] tests\\test_updater_hardening.py:93: uses the POSIX process table; the Windows branch is not testable here"
+      ]
+    },
+    "test-reports-windows-py3.14": {
+      "summary": "1 failed, 1682 passed, 15 skipped, 14 warnings in 546.25s (0:09:06)",
+      "counts": {
+        "failed": 1,
+        "passed": 1682,
+        "skipped": 15,
+        "warning": 14
+      },
+      "failed": [
+        "FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)"
+      ],
+      "skipped": [
+        "SKIPPED [1] tests\\test_ci_report.py:131: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [1] tests\\test_ci_report.py:138: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [1] tests\\test_ci_report.py:149: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [1] tests\\test_ci_report.py:160: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [1] tests\\test_ci_report.py:171: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
+        "SKIPPED [2] tests\\test_machine_timeline_layout.py:49: screen is 1024 px wide, this test needs 1920 px",
+        "SKIPPED [1] tests\\test_machine_timeline_retention.py:108: UTC has no local/UTC offset to distinguish naive Excel timestamps",
+        "SKIPPED [1] tests\\test_overview_tables.py:151: screen is 1024 px wide, this test needs 1200 px",
+        "SKIPPED [1] tests\\test_regressions.py:1680: superseded by the standalone updater executable process",
+        "SKIPPED [1] tests\\test_regressions.py:1751: superseded by the standalone updater elevation launch",
+        "SKIPPED [1] tests\\test_regressions.py:1581: superseded by tests/test_update_system.py: PlanningUpdater.exe owns backup and rollback",
+        "SKIPPED [1] tests\\test_regressions.py:1626: superseded by the standalone updater; elevation is a standard runas launch",
+        "SKIPPED [1] tests\\test_regressions.py:1451: win32com is available in this environment",
+        "SKIPPED [1] tests\\test_updater_hardening.py:93: uses the POSIX process table; the Windows branch is not testable here"
+      ]
+    }
+  },
+  "failed_tests": [
+    "test-reports-windows-py3.12: FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)",
+    "test-reports-windows-py3.14: FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)"
+  ],
+  "exe_smoke": null
 }
