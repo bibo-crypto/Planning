@@ -1,22 +1,24 @@
 {
   "workflow": "windows-exe",
-  "conclusion": "success",
-  "sha": "a55dfc4",
-  "branch": "v1.5.0",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/52173401811",
-  "written": "2026-12-27 21:25 UTC",
+  "conclusion": "failure",
+  "sha": "962a9ff",
+  "branch": "main",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/52398446610",
+  "written": "2026-12-28 22:31 UTC",
   "jobs": [
     {
       "name": "build-and-smoke-test",
-      "conclusion": "success",
-      "failed_steps": []
+      "conclusion": "failure",
+      "failed_steps": [
+        "Start packaged program smoke test"
+      ]
     }
   ],
   "pytest": {},
   "failed_tests": [],
   "exe_smoke": {
-    "ok": true,
-    "started_count": 2,
+    "ok": false,
+    "started_count": 0,
     "hang_files": []
   }
 }
