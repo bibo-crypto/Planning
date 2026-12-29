@@ -1,31 +1,38 @@
 {
   "workflow": "tests",
-  "conclusion": "success",
-  "sha": "8d3377f",
-  "branch": "master",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/52596976638",
-  "written": "2026-12-29 19:38 UTC",
+  "conclusion": "failure",
+  "sha": "962a9ff",
+  "branch": "v1.5.1",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/52599158839",
+  "written": "2026-12-29 19:50 UTC",
   "jobs": [
     {
       "name": "pytest (3.14)",
-      "conclusion": "success",
-      "failed_steps": []
+      "conclusion": "failure",
+      "failed_steps": [
+        "Run pytest and write JUnit XML"
+      ]
     },
     {
       "name": "pytest (3.12)",
-      "conclusion": "success",
-      "failed_steps": []
+      "conclusion": "failure",
+      "failed_steps": [
+        "Run pytest and write JUnit XML"
+      ]
     }
   ],
   "pytest": {
     "test-reports-windows-py3.12": {
-      "summary": "1692 passed, 15 skipped, 14 warnings in 403.26s (0:06:43)",
+      "summary": "1 failed, 1682 passed, 15 skipped, 14 warnings in 365.38s (0:06:05)",
       "counts": {
-        "passed": 1692,
+        "failed": 1,
+        "passed": 1682,
         "skipped": 15,
         "warning": 14
       },
-      "failed": [],
+      "failed": [
+        "FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)"
+      ],
       "skipped": [
         "SKIPPED [1] tests\\test_ci_report.py:131: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
         "SKIPPED [1] tests\\test_ci_report.py:138: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
@@ -44,13 +51,16 @@
       ]
     },
     "test-reports-windows-py3.14": {
-      "summary": "1692 passed, 15 skipped, 14 warnings in 292.12s (0:04:52)",
+      "summary": "1 failed, 1682 passed, 15 skipped, 14 warnings in 360.57s (0:06:00)",
       "counts": {
-        "passed": 1692,
+        "failed": 1,
+        "passed": 1682,
         "skipped": 15,
         "warning": 14
       },
-      "failed": [],
+      "failed": [
+        "FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)"
+      ],
       "skipped": [
         "SKIPPED [1] tests\\test_ci_report.py:131: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
         "SKIPPED [1] tests\\test_ci_report.py:138: ci/publish_report.sh runs on the Ubuntu runner (needs bash and git)",
@@ -69,6 +79,9 @@
       ]
     }
   },
-  "failed_tests": [],
+  "failed_tests": [
+    "test-reports-windows-py3.12: FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)",
+    "test-reports-windows-py3.14: FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)"
+  ],
   "exe_smoke": null
 }
