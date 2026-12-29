@@ -1,23 +1,19 @@
-# tests — FAILURE
+# tests — SUCCESS
 
-- commit: `962a9ff` on `main` — login tab added
-- run: https://github.com/bibo-crypto/Planning/actions/runs/52398446507
-- event: push   |   report written: 2026-12-28 22:34 UTC
+- commit: `4b54c6a` on `master` — update(auth, gui, users): 2 added, 7 modified, 1 deleted (+212/-28)
+- run: https://github.com/bibo-crypto/Planning/actions/runs/52594595544
+- event: push   |   report written: 2026-12-29 19:22 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | failure | Run pytest and write JUnit XML |
-| pytest (3.14) | failure | Run pytest and write JUnit XML |
+| pytest (3.12) | success | - |
+| pytest (3.14) | success | - |
 
 ## pytest — test-reports-windows-py3.12
 
-`1 failed, 1682 passed, 15 skipped, 14 warnings in 332.42s (0:05:32)`
-
-Failed / errored:
-
-- `FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)`
+`1690 passed, 15 skipped, 14 warnings in 284.35s (0:04:44)`
 
 Skipped (reason):
 
@@ -38,11 +34,7 @@ Skipped (reason):
 
 ## pytest — test-reports-windows-py3.14
 
-`1 failed, 1682 passed, 15 skipped, 14 warnings in 546.25s (0:09:06)`
-
-Failed / errored:
-
-- `FAILED tests/test_auth_login.py::test_pages_are_built_behind_the_login_window - assert (False)`
+`1690 passed, 15 skipped, 14 warnings in 264.39s (0:04:24)`
 
 Skipped (reason):
 
