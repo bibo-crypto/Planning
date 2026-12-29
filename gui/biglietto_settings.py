@@ -71,8 +71,10 @@ class BigliettoSettings(tk.Toplevel):
         self._drag_item: str | None = None
 
         self.title(f"Biglietto — {self._spec.title}")
-        self.minsize(760, 560)
-        self.geometry("900x680")
+        # never taller than the screen: the Save / Close buttons must stay reachable
+        height = min(680, self.winfo_screenheight() - 120)
+        self.minsize(760, min(480, height))
+        self.geometry(f"900x{height}")
         bind_escape_to_close(self)
         keep_window_on_top(self)
         self._build()
@@ -99,19 +101,51 @@ class BigliettoSettings(tk.Toplevel):
         root = ttk.Frame(self, padding=10)
         root.pack(fill="both", expand=True)
         ttk.Label(root, text=f"{self._spec.title}: Excel columns and Biglietto", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        # Packed before the notebook, so a small window shrinks the pages and never pushes the buttons out.
+        bar = ttk.Frame(root)
+        bar.pack(side="bottom", fill="x")
         self._book = ttk.Notebook(root)
         self._book.pack(fill="both", expand=True, pady=(6, 8))
         self._excel_page = ttk.Frame(self._book, padding=8)
-        self._ticket_page = ttk.Frame(self._book, padding=8)
+        ticket_tab = ttk.Frame(self._book)
         self._book.add(self._excel_page, text="1. Excel columns")
-        self._book.add(self._ticket_page, text="2. Biglietto")
+        self._book.add(ticket_tab, text="2. Biglietto")
+        self._ticket_page = self._scrollable(ticket_tab)
         self._build_excel_page()
         self._build_ticket_page()
-        bar = ttk.Frame(root)
-        bar.pack(fill="x")
         ttk.Button(bar, text="Save", command=self.save, width=12).pack(side="right")
         ttk.Button(bar, text="Close", command=self.destroy, width=10).pack(side="right", padx=(0, 8))
         ttk.Button(bar, text="Reset all", command=self._reset_all, width=10).pack(side="left")
+
+    # ------------------------------------------------------------------------------------- scrolling (page 2)
+    def _scrollable(self, parent: ttk.Frame) -> ttk.Frame:
+        """A frame inside ``parent`` with a vertical scrollbar and mouse-wheel scrolling."""
+        background = ttk.Style(self).lookup("TFrame", "background") or self.cget("background")
+        canvas = tk.Canvas(parent, highlightthickness=0, borderwidth=0, background=background)
+        scroll = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scroll.set, yscrollincrement=20)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        body = ttk.Frame(canvas, padding=8)
+        window = canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
+        self._ticket_canvas = canvas
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.bind(event, self._on_wheel)
+        return body
+
+    def _on_wheel(self, event) -> str:
+        canvas = self._ticket_canvas
+        if canvas.winfo_ismapped() and canvas.yview() != (0.0, 1.0):
+            up = getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0
+            canvas.yview_scroll(-3 if up else 3, "units")
+        return "break"          # nothing behind this window scrolls with it
+
+    def _keep_value_on_wheel(self, box: ttk.Combobox) -> None:
+        """Tk changes a combobox's value on the wheel: here the wheel only scrolls the page."""
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            box.bind(event, self._on_wheel)
 
     # ----------------------------------------------------------------------------------------- page 1: Excel
     def _build_excel_page(self) -> None:
@@ -222,6 +256,7 @@ class BigliettoSettings(tk.Toplevel):
         ttk.Button(buttons, text="✖ Remove", width=10, command=self._remove_header).grid(row=0, column=2, padx=2)
         self._header_add = ttk.Combobox(buttons, state="readonly", width=18)
         self._header_add.grid(row=1, column=0, columnspan=2, pady=(4, 0))
+        self._keep_value_on_wheel(self._header_add)
         ttk.Button(buttons, text="Add", width=10, command=self._add_header).grid(row=1, column=2, pady=(4, 0), padx=2)
         ttk.Label(head, text=f"joined with “{self._separator.strip() or self._separator}”", foreground="#64748B").pack(side="left", padx=8)
         self._grid_frame = ttk.Frame(self._ticket_page)
@@ -275,6 +310,7 @@ class BigliettoSettings(tk.Toplevel):
                     box = ttk.Combobox(self._grid_frame, textvariable=var, values=values, state="readonly", width=16)
                     box.grid(row=cell.row - 1, column=column, columnspan=cell.span, sticky="nsew", padx=1, pady=1)
                     box.bind("<<ComboboxSelected>>", lambda _e, p=place, v=var: self.set_place(p, v.get()))
+                    self._keep_value_on_wheel(box)
                     self._grid_widgets[place] = (var, box)
                 else:
                     ttk.Label(self._grid_frame, text=cell.text, relief="solid", anchor="center", background="#F1F5F9",

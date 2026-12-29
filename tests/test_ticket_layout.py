@@ -342,3 +342,39 @@ def test_show_orders_prints_each_customers_tickets_with_its_own_template(tmp_pat
         ("Biglietti_Stampati_ELVY.docx", "e.docx", 2), ("Biglietti_Stampati_MED.docx", "m.docx", 1)]
     only = Mixin._ticket_files(stub, destination, [records[1]])
     assert [(f.name, t.name) for f, t, _ in only] == [("Biglietti_Stampati.docx", "m.docx")]
+
+
+@pytest.mark.parametrize("height", [420, 560])
+def test_a_short_window_scrolls_the_ticket_page_and_keeps_the_buttons(root, tmp_path, height):
+    win = _window(root, tmp_path)
+    try:
+        win._book.select(1)
+        win.minsize(1, 1)
+        win.geometry(f"900x{height}")
+        root.deiconify()
+        for _ in range(5):
+            root.update()
+        canvas = win._ticket_canvas
+        assert canvas.yview()[1] < 1.0                                  # there is something below
+        _var, box = next(iter(win._grid_widgets.values()))
+        value = box.get()
+        box.event_generate("<Button-5>")
+        root.update()
+        assert canvas.yview()[0] > 0 and box.get() == value             # scrolled, value untouched
+        canvas.yview_moveto(1.0)
+        root.update()
+        assert canvas.yview()[1] == pytest.approx(1.0)
+
+        def buttons(widget):
+            for child in widget.winfo_children():
+                text = str(getattr(child, "_text", "") or (child.cget("text") if "text" in child.keys() else ""))
+                if text in ("Save", "Close"):
+                    yield child
+                yield from buttons(child)
+
+        found = list(buttons(win))
+        assert len(found) == 2
+        for button in found:
+            assert button.winfo_rooty() + button.winfo_height() <= win.winfo_rooty() + win.winfo_height()
+    finally:
+        win.destroy()
