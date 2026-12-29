@@ -1,27 +1,27 @@
 {
   "workflow": "tests",
   "conclusion": "success",
-  "sha": "4b54c6a",
+  "sha": "8d3377f",
   "branch": "master",
-  "url": "https://github.com/bibo-crypto/Planning/actions/runs/52594595544",
-  "written": "2026-12-29 19:22 UTC",
+  "url": "https://github.com/bibo-crypto/Planning/actions/runs/52596976638",
+  "written": "2026-12-29 19:38 UTC",
   "jobs": [
     {
-      "name": "pytest (3.12)",
+      "name": "pytest (3.14)",
       "conclusion": "success",
       "failed_steps": []
     },
     {
-      "name": "pytest (3.14)",
+      "name": "pytest (3.12)",
       "conclusion": "success",
       "failed_steps": []
     }
   ],
   "pytest": {
     "test-reports-windows-py3.12": {
-      "summary": "1690 passed, 15 skipped, 14 warnings in 284.35s (0:04:44)",
+      "summary": "1692 passed, 15 skipped, 14 warnings in 403.26s (0:06:43)",
       "counts": {
-        "passed": 1690,
+        "passed": 1692,
         "skipped": 15,
         "warning": 14
       },
@@ -44,9 +44,9 @@
       ]
     },
     "test-reports-windows-py3.14": {
-      "summary": "1690 passed, 15 skipped, 14 warnings in 264.39s (0:04:24)",
+      "summary": "1692 passed, 15 skipped, 14 warnings in 292.12s (0:04:52)",
       "counts": {
-        "passed": 1690,
+        "passed": 1692,
         "skipped": 15,
         "warning": 14
       },

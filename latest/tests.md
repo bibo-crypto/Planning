@@ -1,19 +1,19 @@
 # tests — SUCCESS
 
-- commit: `4b54c6a` on `master` — update(auth, gui, users): 2 added, 7 modified, 1 deleted (+212/-28)
-- run: https://github.com/bibo-crypto/Planning/actions/runs/52594595544
-- event: push   |   report written: 2026-12-29 19:22 UTC
+- commit: `8d3377f` on `master` — update(biglietto-settings, docs): 3 modified (+86/-6)
+- run: https://github.com/bibo-crypto/Planning/actions/runs/52596976638
+- event: push   |   report written: 2026-12-29 19:38 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.12) | success | - |
 | pytest (3.14) | success | - |
+| pytest (3.12) | success | - |
 
 ## pytest — test-reports-windows-py3.12
 
-`1690 passed, 15 skipped, 14 warnings in 284.35s (0:04:44)`
+`1692 passed, 15 skipped, 14 warnings in 403.26s (0:06:43)`
 
 Skipped (reason):
 
@@ -34,7 +34,7 @@ Skipped (reason):
 
 ## pytest — test-reports-windows-py3.14
 
-`1690 passed, 15 skipped, 14 warnings in 264.39s (0:04:24)`
+`1692 passed, 15 skipped, 14 warnings in 292.12s (0:04:52)`
 
 Skipped (reason):
 
