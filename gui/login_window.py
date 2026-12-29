@@ -1,8 +1,6 @@
 """The sign-in window shown while the pages are built behind it."""
 from __future__ import annotations
 
-import hmac
-import os
 import tkinter as tk
 from tkinter import messagebox, simpledialog
 
@@ -114,14 +112,17 @@ class LoginWindow(tk.Toplevel):
             self.status.set("Invalid user name or password.")
 
     def reset_passwords(self) -> None:
-        """New random passwords for admin / tech / viewer, only with the code set on this computer."""
-        expected = os.environ.get(auth.RESET_ENV, "")
-        entered = simpledialog.askstring("Reset All Passwords", "Reset code:", show="*", parent=self)
+        """New random passwords for admin / tech / viewer, only with this installation's recovery code."""
+        store = self.session.store
+        if not store.has_recovery_code():
+            messagebox.showerror("Reset All Passwords", "No recovery code has been created yet.\n\nAn administrator "
+                                 "can create one from Users & Permissions.", parent=self)
+            return
+        entered = simpledialog.askstring("Reset All Passwords", "Recovery code:", show="*", parent=self)
         if entered is None:
             return
-        if not expected or not hmac.compare_digest(entered.strip().encode(), expected.encode()):
-            messagebox.showerror("Denied", "Invalid reset code.\n\nThe code is the value of the "
-                                 f"{auth.RESET_ENV} environment variable on this computer.", parent=self)
+        if not store.check_recovery_code(entered):
+            messagebox.showerror("Denied", "Invalid recovery code.", parent=self)
             return
         path = auth.write_credentials_file(self.session.store.reset_default_users())
         messagebox.showinfo("Done", f"New passwords saved to:\n{path or 'could not be saved'}", parent=self)

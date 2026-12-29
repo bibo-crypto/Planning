@@ -1,9 +1,20 @@
+# إصلاح بدء التشغيل بعد commit 962a9ff
+
+- السبب الجذري للفشلين: بناء الصفحات أصبح لا يبدأ إلا بعد تسجيل الدخول. الاختبار وSmoke Test لا يسجلان الدخول، وSmoke Test ينتظر "Planning started".
+- الإصلاح: عاد البناء خلف شاشة الدخول، وأُضيف تطبيق ظهور الصفحات حسب المستخدم بعد الدخول (بدونه تبقى كل التبويبات مخفية).
+- Logging لمراحل بدء التشغيل، واختبارات في tests/test_startup_login_regression.py.
+- أُزيل pytest-local-junit.xml وأضيف إلى .gitignore.
+- Linux: ‏1694 ناجح و7 متخطيين على Python 3.12.3 و3.14.6، وSmoke Test من المصدر ناجح للتشغيلين. لم يتم تشغيل Windows أو بناء EXE.
+- فشل 962a9ff على GitHub: https://github.com/bibo-crypto/Planning/actions/runs/52398446507 و https://github.com/bibo-crypto/Planning/actions/runs/52398446610
+
+---
+
 # تسجيل الدخول والصلاحيات + استرجاع CI
 
 - شاشة دخول عند تشغيل main.py، والصفحات تُبنى خلفها. كلمات المرور PBKDF2-SHA256 ‏(200,000) مع salt، مثل DyeMaster.
 - أدوار admin / tech / viewer وصلاحيات لكل مستخدم: رفع البيانات، تعديل، حذف، نسخ احتياطي، تحديثات، إدارة المستخدمين.
 - أول تشغيل: ثلاثة حسابات بكلمات مرور عشوائية في Planning_LOGIN.txt على سطح المكتب.
-- Reset All Passwords يحتاج متغير البيئة PLANNING_RESET_CODE.
+- Reset All Passwords يحتاج كود الاسترجاع الخاص بالتثبيت (متحفظ متشفر). متغير البيئة PLANNING_RESET_CODE لم يعد مستخدمًا.
 - البيانات في auth/users.db داخل فولدر بيانات البرنامج (مضاف إلى .gitignore).
 - استرجاع .github/workflows من a55dfc4.
 - حدود: الصلاحيات على أزرار البرنامج وليست تشفيرًا للملفات. من يملك الملفات على الجهاز يقدر يعدلها.

@@ -19,7 +19,6 @@ from utility.utils import APP_DATA_DIR, logger
 
 ITERATIONS = 200_000
 MIN_PASSWORD_LENGTH = 6
-RESET_ENV = "PLANNING_RESET_CODE"
 ROLES = ("admin", "tech", "viewer")
 
 PERMISSIONS = {
@@ -103,6 +102,7 @@ class UserStore:
                        "role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, last_login TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS user_permissions (user_id INTEGER NOT NULL, "
                        "permission TEXT NOT NULL, allowed INTEGER NOT NULL, PRIMARY KEY (user_id, permission))")
+            db.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=10)
@@ -123,6 +123,26 @@ class UserStore:
         for role, password in created.items():
             self.add(role, password, role)
         return created
+
+    def _recovery_hash(self) -> str:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT value FROM app_settings WHERE key='recovery_code'").fetchone()
+        return row[0] if row else ""
+
+    def has_recovery_code(self) -> bool:
+        return bool(self._recovery_hash())
+
+    def new_recovery_code(self) -> str:
+        """Make this installation's recovery code.  Only its hash is stored; the old code stops working."""
+        raw = secrets.token_hex(8).upper()
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT OR REPLACE INTO app_settings VALUES ('recovery_code', ?)", (hash_password(raw),))
+        return "-".join(raw[i:i + 4] for i in range(0, len(raw), 4))
+
+    def check_recovery_code(self, entered: str) -> bool:
+        stored = self._recovery_hash()
+        raw = "".join(entered.split()).replace("-", "").upper()      # dashes, spaces and case do not matter
+        return bool(stored and raw) and verify_password(raw, stored)
 
     def reset_default_users(self) -> dict[str, str]:
         """Emergency: give admin / tech / viewer new passwords. Other accounts are not touched."""
@@ -302,11 +322,14 @@ def requires(*permissions: str):
     return decorate
 
 
-def write_credentials_file(created: dict[str, str]) -> Path | None:
+def write_credentials_file(created: dict[str, str], recovery_code: str = "") -> Path | None:
     """Hand the generated passwords over on the Desktop (else in the data folder)."""
     home = Path.home()
     text = "\n".join(["Planning - login passwords", "=" * 40,
                       *(f"{name:<8}/ {password}" for name, password in created.items()), "=" * 40,
+                      *(["", f"Recovery code (for Reset All Passwords): {recovery_code}",
+                         "Keep it somewhere safe. Give it to the responsible manager only.", ""]
+                        if recovery_code else []),
                       "Delete this file after changing the passwords inside the program.", ""])
     folders = [home / "Desktop", home / "OneDrive" / "Desktop", db_path().parent]
     if os.environ.get("PLANNING_DATA_DIR"):

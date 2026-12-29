@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 
 from utility import auth
 
@@ -59,6 +59,8 @@ class UsersWindow(tk.Toplevel):
         buttons.pack(fill="x", pady=(8, 0))
         for text, command in (("Save", self.save), ("New user", self.new), ("Delete", self.delete)):
             ttk.Button(buttons, text=text, command=command).pack(side="left", padx=(0, 6))
+        if session.user and session.user.role == "admin":
+            ttk.Button(form, text="New recovery code", command=self.new_recovery_code).pack(anchor="w", pady=(8, 0))
         self._load()
         self.new()
         self.after(50, self._focus_username)
@@ -117,6 +119,21 @@ class UsersWindow(tk.Toplevel):
         self.role.set("viewer")
         self.active.set(True)
         self._role_defaults()
+
+    def new_recovery_code(self) -> None:
+        user = self.store.get(self.session.user.id) if self.session.user else None
+        if user is None or user.role != "admin" or not user.active:
+            messagebox.showwarning("Not allowed", "Only an administrator can create a recovery code.", parent=self)
+            return
+        if self.store.has_recovery_code() and not messagebox.askyesno(
+                "New recovery code", "The current recovery code will stop working. Continue?", parent=self):
+            return
+        self._show_recovery_code(self.store.new_recovery_code())
+
+    def _show_recovery_code(self, code: str) -> None:
+        """Shown once, in a box it can be copied from; only its hash is kept."""
+        simpledialog.askstring("Recovery code", "Copy this code and keep it safe. It will not be shown again.",
+                               initialvalue=code, parent=self)
 
     def _refused(self) -> bool:
         if self.session.has("can_manage_users"):

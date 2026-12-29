@@ -274,44 +274,46 @@ class ConverterApp(PurchaseOrderWorkflowMixin, BollaWorkflowMixin, ElvyInvoiceWo
         if self._session is None:
             self.after(50, self._finish_startup)
         else:
-            # Keep authentication independent from the expensive page construction.
-            # Building tabs here used to block Tk's event loop while the login window
-            # was visible, making the login form appear frozen.
+            # The pages are built behind the login window.  Building must not wait for a sign-in: the
+            # packaged-EXE smoke test and the updater's health marker need a start that finishes on its own.
             self.withdraw()
             self._show_login()
+            logger.info("Startup: login window shown; building pages behind it")
+            self.after(250, self._finish_startup)       # let the login window paint first
 
     def _show_login(self) -> None:
         from gui.login_window import LoginWindow
+        logger.info("Startup: preparing user accounts (data folder: %s)", APP_DATA_DIR)
         created = self._session.store.create_default_users()
+        logger.info("Startup: accounts ready (%s new)", len(created))
         note = ""
         if created:
-            path = auth.write_credentials_file(created)
-            note = (f"First start: the passwords were saved to {path}" if path else
-                    "First start: the password file could not be written. Use Reset All Passwords.")
+            path = auth.write_credentials_file(created, self._session.store.new_recovery_code())
+            note = (f"First start: the passwords and the recovery code were saved to {path}" if path else
+                    "First start: the password file could not be written. Check the folder permissions.")
         self._login_window = LoginWindow(self, self._session, self._reveal_when_ready, self.destroy, note)
 
     def _reveal_when_ready(self) -> None:
-        """Start page construction only after authentication, then reveal the app."""
+        """Show the program once somebody signed in AND the pages are built, whichever comes last."""
         if self._session is None or self._session.user is None:
             return
         if not self._pages_built:
             self._login_window.status.set("Loading application pages...")
-            if not self._startup_started:
-                # Return to Tk first so the successful login state is painted before
-                # the synchronous widget construction begins.
-                self.after_idle(self._finish_startup)
+            logger.info("Startup: signed in, waiting for the pages")
             return
         self._login_window.destroy()
         self._login_window = None
         user = self._session.user
         self.title(f"{self.WINDOW_TITLE} - {user.username} ({user.role})")
         self._refresh_permission_controls()
+        self._apply_page_visibility()          # the pages were built before anybody had signed in
         self._select_landing_page()
         self.deiconify()
         try:
             self.state("zoomed")
         except tk.TclError:
             pass
+        logger.info("Startup: main window shown (role: %s)", user.role)
         self._show_update_failure_notice()
         if auth.allowed("can_check_updates"):
             self._check_for_updates()

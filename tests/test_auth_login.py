@@ -66,7 +66,7 @@ def test_pages_are_built_behind_the_login_window(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "ITERATIONS", 1000)
     monkeypatch.setattr(auth, "db_path", lambda: tmp_path / "auth" / "users.db")
     created = {}
-    monkeypatch.setattr(auth, "write_credentials_file", lambda users: created.update(users) or tmp_path / "x.txt")
+    monkeypatch.setattr(auth, "write_credentials_file", lambda users, code="": created.update(users) or tmp_path / "x.txt")
     try:
         app = ConverterApp(require_login=True)
     except tk.TclError:
