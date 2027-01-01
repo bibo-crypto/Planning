@@ -1,19 +1,19 @@
 # tests — SUCCESS
 
-- commit: `1e80dfd` on `feature/host-client-connection` — fix(installer): use per-user desktop shortcut
-- run: https://github.com/bibo-crypto/Planning/actions/runs/53163863304
-- event: push   |   report written: 2027-01-01 16:19 UTC
+- commit: `8d3377f` on `v1.5.2` — update(biglietto-settings, docs): 3 modified (+86/-6)
+- run: https://github.com/bibo-crypto/Planning/actions/runs/53191073897
+- event: push   |   report written: 2027-01-01 20:01 UTC
 
 ## Jobs
 
 | job | result | failed steps |
 |---|---|---|
-| pytest (3.14) | success | - |
 | pytest (3.12) | success | - |
+| pytest (3.14) | success | - |
 
 ## pytest — test-reports-windows-py3.12
 
-`1692 passed, 15 skipped, 14 warnings in 327.18s (0:05:27)`
+`1692 passed, 15 skipped, 14 warnings in 344.43s (0:05:44)`
 
 Skipped (reason):
 
@@ -34,7 +34,7 @@ Skipped (reason):
 
 ## pytest — test-reports-windows-py3.14
 
-`1692 passed, 15 skipped, 14 warnings in 455.91s (0:07:35)`
+`1692 passed, 15 skipped, 14 warnings in 299.37s (0:04:59)`
 
 Skipped (reason):
 
