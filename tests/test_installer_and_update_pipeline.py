@@ -80,6 +80,8 @@ def test_specs_and_version_info_embed_publisher_metadata():
 def test_installer_iss_preserves_per_user_install_metadata_and_never_changes_antivirus():
     content = (ROOT / "installer.iss").read_text(encoding="utf-8")
     assert "PrivilegesRequired=lowest" in content
+    assert "{commondesktop}" not in content
+    assert "{autodesktop}" in content
     assert "DefaultDirName={localappdata}\\Programs\\{#AppName}" in content
     assert 'Source: "{#SourceDir}\\*"' in content
     assert "VersionInfoCompany={#AppPublisher}" in content

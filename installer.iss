@@ -85,7 +85,7 @@ Source: "{#SourceDir}\*"; \
 ; (dist\Planning\Planing.exe, the legacy launcher copy made by build.bat, is
 ; kept on purpose so older versions can still self-update.)
 Type: files; Name: "{group}\Planing.lnk"
-Type: files; Name: "{commondesktop}\Planing.lnk"
+Type: files; Name: "{autodesktop}\Planing.lnk"
 Type: files; Name: "{userdesktop}\Planing.lnk"
 
 [Icons]
@@ -97,8 +97,10 @@ Name: "{group}\{#AppName}"; \
 Name: "{group}\Uninstall {#AppName}"; \
     Filename: "{uninstallexe}"
 
-; Desktop shortcut (optional — user can deselect)
-Name: "{commondesktop}\{#AppName}"; \
+; Desktop shortcut (optional — user can deselect; {autodesktop} resolves to
+; the current user's Desktop when PrivilegesRequired=lowest, avoiding
+; Access Denied on C:\Users\Public\Desktop)
+Name: "{autodesktop}\{#AppName}"; \
     Filename: "{app}\{#AppExeName}"; \
     WorkingDir: "{app}"; \
     Tasks: desktopicon
